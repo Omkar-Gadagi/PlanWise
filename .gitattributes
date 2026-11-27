@@ -1,0 +1,13 @@
+# Normalise line endings in the repo; check out with the platform default...
+* text=auto
+
+# ...except files that run inside Linux containers: CRLF breaks them.
+*.sh   text eol=lf
+*.sql  text eol=lf
+Dockerfile text eol=lf
+*.json text eol=lf
+
+# Binary
+*.png binary
+*.jpg binary
+*.gif binary

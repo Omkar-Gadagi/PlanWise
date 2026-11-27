@@ -1,0 +1,28 @@
+# Phase 0: only the demo database. The api and web services are added in Phase 6.
+#   docker compose up -d db
+name: planwise
+
+services:
+  db:
+    image: postgres:16
+    container_name: planwise-db
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres # demo only; the app connects as planwise_reader
+    ports:
+      - "5434:5432" # pgPulse's database uses 5433, so both can run side by side
+    volumes:
+      - planwise_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    shm_size: 256mb # parallel query workers use shared memory
+    healthcheck:
+      # -h 127.0.0.1: during first-time init Postgres only listens on a Unix socket,
+      # so this stays "unhealthy" until seeding has finished and the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d shop"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  planwise_pgdata:
