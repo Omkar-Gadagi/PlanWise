@@ -55,3 +55,7 @@ addopts = "-ra -m 'not integration'"
 markers = [
     "integration: needs the demo Postgres database (docker compose up db)",
 ]
+filterwarnings = [
+    # Starlette's own notice about its TestClient's HTTP library; nothing for us to fix.
+    "ignore:Using `httpx` with `starlette.testclient`",
+]

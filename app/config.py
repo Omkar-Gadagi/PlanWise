@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # Used by the executor in Phase 3.
     statement_timeout_ms: int = Field(default=5000, ge=100, le=60_000)
 
+    # Largest accepted request body. A plan JSON may be up to 2 MB; the extra 16 KB leaves
+    # room for the JSON wrapper around it ({"plan": ..., "ai": ...}).
+    max_body_bytes: int = 2 * 1024 * 1024 + 16 * 1024
+
     @property
     def database_configured(self) -> bool:
         return bool(self.database_url and self.database_url.strip())

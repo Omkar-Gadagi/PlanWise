@@ -1,0 +1,32 @@
+{
+  "generic_plan_placeholder": [
+    "SEQ_SCAN_LARGE"
+  ],
+  "good_index_scan": [],
+  "hash_multi_batch": [
+    "HASH_MULTI_BATCH",
+    "TEMP_IO"
+  ],
+  "heap_fetches": [
+    "HEAP_FETCHES"
+  ],
+  "lossy_bitmap": [
+    "LOSSY_BITMAP"
+  ],
+  "parallel_not_launched": [
+    "PARALLEL_NOT_LAUNCHED"
+  ],
+  "seq_scan_large": [
+    "SEQ_SCAN_LARGE",
+    "SLOWEST_NODE"
+  ],
+  "sort_spill_disk": [
+    "SORT_SPILL_DISK",
+    "TEMP_IO"
+  ],
+  "stale_stats_nested_loop": [
+    "ROW_ESTIMATE_MISMATCH",
+    "NESTED_LOOP_LARGE",
+    "SLOWEST_NODE"
+  ]
+}

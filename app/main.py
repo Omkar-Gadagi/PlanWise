@@ -2,14 +2,25 @@
 
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import routes_health
+from app.api import routes_analyze, routes_health
 from app.config import get_settings
+from app.errors import AppError
+from app.middleware import BodySizeLimitMiddleware
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Every AppError becomes {"detail": ..., "code": ...} with its own status code."""
+    assert isinstance(exc, AppError)
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.message, "code": exc.code}
+    )
 
 
 def create_app() -> FastAPI:
@@ -20,14 +31,19 @@ def create_app() -> FastAPI:
         version=__version__,
         description="PostgreSQL EXPLAIN plan analyzer: why a query is slow and how to fix it.",
     )
+    # Middleware added LAST runs FIRST. CORS is outermost so that even a 413 from the
+    # size limit carries CORS headers and the browser can show the real error.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
+    app.add_exception_handler(AppError, app_error_handler)
+
     app.include_router(routes_health.router)
-    # Phase 1+: app.include_router(routes_analyze.router, prefix="/api/v1")
+    app.include_router(routes_analyze.router, prefix="/api/v1")
     return app
 
 
