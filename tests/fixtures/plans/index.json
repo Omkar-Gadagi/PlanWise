@@ -5,16 +5,19 @@
   "good_index_scan": [],
   "hash_multi_batch": [
     "HASH_MULTI_BATCH",
-    "TEMP_IO"
+    "TEMP_IO",
+    "SLOWEST_NODE"
   ],
   "heap_fetches": [
     "HEAP_FETCHES"
   ],
   "lossy_bitmap": [
-    "LOSSY_BITMAP"
+    "LOSSY_BITMAP",
+    "SLOWEST_NODE"
   ],
   "parallel_not_launched": [
-    "PARALLEL_NOT_LAUNCHED"
+    "PARALLEL_NOT_LAUNCHED",
+    "SLOWEST_NODE"
   ],
   "seq_scan_large": [
     "SEQ_SCAN_LARGE",
@@ -22,7 +25,8 @@
   ],
   "sort_spill_disk": [
     "SORT_SPILL_DISK",
-    "TEMP_IO"
+    "TEMP_IO",
+    "SLOWEST_NODE"
   ],
   "stale_stats_nested_loop": [
     "ROW_ESTIMATE_MISMATCH",

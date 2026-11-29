@@ -26,10 +26,21 @@ def test_analyzes_a_real_plan(client):
     assert body["summary"]["generic_plan"] is False
     assert body["summary"]["node_count"] == 2
     assert body["summary"]["slowest_node_id"] == 2
-    assert body["summary"]["finding_counts"] == {"critical": 0, "warning": 0, "info": 0}
+    assert body["summary"]["finding_counts"] == {"critical": 1, "warning": 0, "info": 1}
     assert body["tree"]["id"] == 1
     assert body["tree"]["children"][0]["relation_name"] == "orders"
-    assert body["findings"] == []  # the rules engine arrives in Phase 2
+    assert [f["rule_id"] for f in body["findings"]] == ["SEQ_SCAN_LARGE", "SLOWEST_NODE"]
+    seq_scan = body["findings"][0]
+    assert seq_scan["severity"] == "critical"
+    assert seq_scan["node_id"] == 2
+    assert seq_scan["sql_suggestion"] == "CREATE INDEX CONCURRENTLY ON orders (customer_id);"
+
+
+def test_healthy_plan_has_no_findings(client):
+    body = client.post(URL, json={"plan": load_plan("good_index_scan")}).json()
+
+    assert body["findings"] == []
+    assert body["summary"]["finding_counts"] == {"critical": 0, "warning": 0, "info": 0}
 
 
 def test_non_analyzed_plan_leaves_out_fields_postgres_did_not_report(client):

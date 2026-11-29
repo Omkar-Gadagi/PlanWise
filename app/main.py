@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api import routes_analyze, routes_health
+from app.api import routes_analyze, routes_health, routes_rules
 from app.config import get_settings
 from app.errors import AppError
 from app.middleware import BodySizeLimitMiddleware
@@ -43,6 +43,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(AppError, app_error_handler)
 
     app.include_router(routes_health.router)
+    app.include_router(routes_rules.router, prefix="/api/v1")
     app.include_router(routes_analyze.router, prefix="/api/v1")
     return app
 

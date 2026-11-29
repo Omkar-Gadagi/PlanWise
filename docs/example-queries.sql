@@ -52,7 +52,7 @@ WHERE e.event_type = 'purchase';
 
 
 -- @name: sort_spill_disk
--- @expects: SORT_SPILL_DISK, TEMP_IO
+-- @expects: SORT_SPILL_DISK, TEMP_IO, SLOWEST_NODE
 -- ~35 MB of text sorted with the default work_mem (4MB): "external merge Disk".
 -- Fix: raise work_mem for this session, or add an index matching the ORDER BY.
 EXPLAIN (ANALYZE, BUFFERS)
@@ -60,7 +60,7 @@ SELECT id, body FROM wide_notes ORDER BY body;
 
 
 -- @name: hash_multi_batch
--- @expects: HASH_MULTI_BATCH, TEMP_IO
+-- @expects: HASH_MULTI_BATCH, TEMP_IO, SLOWEST_NODE
 -- The hash table for 50,000 customers does not fit in 1MB of work_mem, so the
 -- Hash Join splits it into batches written to temporary files.
 BEGIN READ ONLY;
@@ -73,7 +73,7 @@ ROLLBACK;
 
 
 -- @name: lossy_bitmap
--- @expects: LOSSY_BITMAP
+-- @expects: LOSSY_BITMAP, SLOWEST_NODE
 -- With only 64kB of work_mem the bitmap cannot remember individual rows, so it
 -- degrades to "whole page" (lossy) mode and every row on those pages must be
 -- re-checked ("Heap Blocks: exact=... lossy=...").
@@ -97,7 +97,7 @@ SELECT user_id FROM events ORDER BY user_id LIMIT 1000;
 
 
 -- @name: parallel_not_launched
--- @expects: PARALLEL_NOT_LAUNCHED
+-- @expects: PARALLEL_NOT_LAUNCHED, SLOWEST_NODE
 -- The planner plans 2 parallel workers, but the server has none available
 -- (simulated with max_parallel_workers = 0): "Workers Planned: 2, Launched: 0".
 BEGIN READ ONLY;

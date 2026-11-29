@@ -46,6 +46,25 @@ its `self_time_ms`, the time spent in the node itself excluding its children), a
 at the same time. PlanWise divides their summed time by the number of processes to estimate
 wall-clock time, floors self time at 0 and caps percentages at 100%.
 
+## Rules
+
+`GET /api/v1/rules` lists them. Every finding message includes the real numbers from the plan.
+
+| Rule | Detects | Severity |
+|---|---|---|
+| `SEQ_SCAN_LARGE` | Seq Scan reading ≥ 10k rows and discarding ≥ 90% with its filter. Suggests a `CREATE INDEX` parsed from the filter | critical ≥ 100k rows, else warning |
+| `ROW_ESTIMATE_MISMATCH` | Estimated vs actual rows ≥ 10× off. Reports only the node where the bad estimate starts | critical ≥ 100×, else warning |
+| `SORT_SPILL_DISK` | Sort that spilled to disk | warning |
+| `HASH_MULTI_BATCH` | Hash table split into batches | warning |
+| `NESTED_LOOP_LARGE` | Nested Loop repeating a Seq Scan ≥ 1,000 times | critical |
+| `TEMP_IO` | Temporary files written, attributed to the node that wrote them | warning ≥ 10 MB, else info |
+| `LOSSY_BITMAP` | Bitmap heap scan in lossy (whole-page) mode | info |
+| `HEAP_FETCHES` | Index Only Scan visiting the table for > 10% of rows | info |
+| `SLOWEST_NODE` | One node taking ≥ 30% of execution time | info |
+| `PARALLEL_NOT_LAUNCHED` | Fewer parallel workers launched than planned | info |
+
+All thresholds live in [app/rules/thresholds.py](app/rules/thresholds.py).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
