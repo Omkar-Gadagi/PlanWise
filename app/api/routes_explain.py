@@ -2,8 +2,9 @@
 
 from fastapi import APIRouter, Depends
 
+from app.ai.explainer import AIExplainer, add_ai_summary
 from app.analysis.analyzer import analyze
-from app.api.deps import get_executor
+from app.api.deps import get_executor, get_explainer
 from app.db.executor import Executor
 from app.errors import SqlRejectedError
 from app.models.plan import PlanAnalysis
@@ -25,7 +26,11 @@ router = APIRouter(tags=["explain"])
         503: {"description": "No database configured, or it is unreachable"},
     },
 )
-def explain(body: ExplainRequest, executor: Executor = Depends(get_executor)) -> PlanAnalysis:
+def explain(
+    body: ExplainRequest,
+    executor: Executor = Depends(get_executor),
+    explainer: AIExplainer = Depends(get_explainer),
+) -> PlanAnalysis:
     # Plain `def`: psycopg is blocking, so FastAPI runs this in its thread pool.
     validated = validate_sql(body.sql)
     settings = validate_settings(body.settings)
@@ -46,8 +51,10 @@ def explain(body: ExplainRequest, executor: Executor = Depends(get_executor)) ->
         generic_plan=generic_plan,
         settings=settings,
     )
-    # body.ai is used in Phase 4.
-    return analyze(result.plan, generic_plan=generic_plan, table_rows=result.table_rows)
+    analysis = analyze(result.plan, generic_plan=generic_plan, table_rows=result.table_rows)
+    if body.ai:
+        analysis = add_ai_summary(analysis, explainer)
+    return analysis
 
 
 @router.get("/explain/settings")

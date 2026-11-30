@@ -1,8 +1,10 @@
 """POST /api/v1/analyze-plan: analyze a plan JSON you already have. Needs no database."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.ai.explainer import AIExplainer, add_ai_summary
 from app.analysis.analyzer import analyze
+from app.api.deps import get_explainer
 from app.models.plan import PlanAnalysis
 from app.models.requests import AnalyzePlanRequest
 
@@ -20,6 +22,11 @@ router = APIRouter(tags=["analyze"])
         422: {"description": "Not a valid EXPLAIN (FORMAT JSON) plan"},
     },
 )
-def analyze_plan(body: AnalyzePlanRequest) -> PlanAnalysis:
-    # body.ai is accepted now and used in Phase 4.
-    return analyze(body.plan)
+def analyze_plan(
+    body: AnalyzePlanRequest, explainer: AIExplainer = Depends(get_explainer)
+) -> PlanAnalysis:
+    analysis = analyze(body.plan)
+    if body.ai:
+        # Runs AFTER the rules: the AI only explains findings that already exist.
+        analysis = add_ai_summary(analysis, explainer)
+    return analysis

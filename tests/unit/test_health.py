@@ -18,6 +18,7 @@ def test_health_without_database_reports_not_configured(make_client):
         "ok": True,
         "database": "not_configured",
         "version": __version__,
+        "ai": "none",
     }
 
 

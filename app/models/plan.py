@@ -120,4 +120,7 @@ class PlanAnalysis(BaseModel):
     summary: PlanSummary
     tree: PlanNode
     findings: list[Finding] = Field(default_factory=list)
+    # Only present when the request asked for ai=true. The analysis is complete without it:
+    # if the AI call fails, ai_summary stays empty and ai_warning says why.
     ai_summary: str | None = None
+    ai_warning: str | None = None

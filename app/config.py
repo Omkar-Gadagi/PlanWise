@@ -1,9 +1,12 @@
 """Application settings, read from environment variables (and a local .env file)."""
 
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+AIProvider = Literal["none", "openai_compatible", "gemini"]
 
 
 class Settings(BaseSettings):
@@ -21,6 +24,19 @@ class Settings(BaseSettings):
     # Largest accepted request body. A plan JSON may be up to 2 MB; the extra 16 KB leaves
     # room for the JSON wrapper around it ({"plan": ..., "ai": ...}).
     max_body_bytes: int = 2 * 1024 * 1024 + 16 * 1024
+
+    # Optional AI explanation (Phase 4). Off unless AI_PROVIDER is set.
+    ai_provider: AIProvider = "none"
+    # SecretStr: printing the settings (or a log line, or an error) shows '**********'.
+    # The real value is only read with .get_secret_value() where the HTTP header is built.
+    ai_api_key: SecretStr | None = None
+    ai_model: str = ""
+    ai_base_url: str = ""  # openai_compatible only; default https://api.openai.com/v1
+    ai_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+
+    @property
+    def ai_enabled(self) -> bool:
+        return self.ai_provider != "none"
 
     @property
     def database_configured(self) -> bool:

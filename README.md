@@ -98,6 +98,28 @@ Plus: request bodies are capped (plan JSON ≈ 2 MB, SQL 20 KB), and connection 
 503 that never echoes host names, users or passwords. Postgres errors map to clean responses:
 syntax/unknown table → 400, permission → 403, timeout → 408, rejected SQL or a write attempt → 422.
 
+## Optional AI explanation
+
+Add `"ai": true` to either endpoint to get an `ai_summary`: a short plain-English explanation of the
+plan and its findings. It is **off by default** and needs an API key in your `.env`:
+
+```dotenv
+AI_PROVIDER=gemini            # or openai_compatible (OpenAI, Groq, OpenRouter, Ollama...)
+AI_API_KEY=your-key-here
+AI_MODEL=<model name>         # e.g. a current Gemini Flash model from aistudio.google.com
+```
+
+- **The rules find problems; the LLM only explains them.** The model receives the findings the rules
+  engine already produced plus a compact outline of the plan, and is instructed not to invent problems.
+  Findings and suggestions in the response always come from the rules.
+- **Never sent:** table data (EXPLAIN contains none), the connection string, or the raw plan JSON.
+  The API key travels only in an HTTP header and is stored as a `SecretStr`, so it never shows up in
+  logs.
+- **Never breaks the request:** a 20 s timeout and one retry for temporary errors (timeouts, 429, 5xx),
+  then a fallback. If the AI fails, you still get the full analysis with `ai_warning` explaining why.
+- Identical analyses are answered from an in-memory cache (key = SHA-256 of the prompt).
+- `GET /health` reports `"ai": "none" | "gemini" | "openai_compatible"`.
+
 ## Rules
 
 `GET /api/v1/rules` lists them. Every finding message includes the real numbers from the plan.
