@@ -32,3 +32,31 @@ class AnalyzePlanRequest(BaseModel):
         examples=[_EXAMPLE_PLAN],
     )
     ai: bool = Field(default=False, description="Add a plain-English AI summary (Phase 4).")
+
+
+class ExplainRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # max_length is a cheap first guard (characters); the validator also checks 20 KB in bytes.
+    sql: str = Field(
+        min_length=1,
+        max_length=20 * 1024,
+        description="ONE read-only SELECT. $1, $2... placeholders get a generic plan.",
+        examples=["SELECT * FROM orders WHERE customer_id = 4242"],
+    )
+    analyze: bool = Field(
+        default=False,
+        description=(
+            "Actually RUN the query (EXPLAIN ANALYZE) to get real row counts and timings. "
+            "Still read-only, rolled back and bounded by the statement timeout."
+        ),
+    )
+    buffers: bool = Field(default=True, description="Include buffer/temp I/O (with analyze).")
+    ai: bool = Field(default=False, description="Add a plain-English AI summary (Phase 4).")
+    settings: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            'Optional planner settings for this EXPLAIN only, e.g. {"work_mem": "64kB"}. '
+            "Allowlisted names and validated values; see GET /api/v1/explain/settings."
+        ),
+    )

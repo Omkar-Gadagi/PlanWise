@@ -46,6 +46,58 @@ its `self_time_ms`, the time spent in the node itself excluding its children), a
 at the same time. PlanWise divides their summed time by the number of processes to estimate
 wall-clock time, floors self time at 0 and caps percentages at 100%.
 
+## Run EXPLAIN against a database: `POST /api/v1/explain`
+
+```powershell
+$body = @{ sql = "SELECT * FROM orders WHERE customer_id = 4242"; analyze = $true } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/explain -ContentType "application/json" -Body $body
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `sql` | (required) | ONE read-only `SELECT` (or `WITH ... SELECT`, `UNION`, `VALUES`). Max 20 KB |
+| `analyze` | `false` | `false` = only plan the query. `true` = **actually run it** (`EXPLAIN ANALYZE`) for real row counts and timings, still read-only, rolled back, and bounded by the timeout |
+| `buffers` | `true` | Include I/O counters (with `analyze`) |
+| `settings` | `{}` | Optional planner settings for this one EXPLAIN, e.g. `{"work_mem": "64kB"}`. Allowlisted names only, see `GET /api/v1/explain/settings` |
+
+Queries copied from `pg_stat_statements` contain `$1, $2` placeholders. PlanWise detects them and uses
+`EXPLAIN (GENERIC_PLAN)` (Postgres 16+). Postgres does not allow `ANALYZE` together with a generic
+plan, so that combination returns a clear 422.
+
+## Safety model
+
+PlanWise runs user-supplied SQL, so it is protected by **three independent layers**. Each one
+alone would stop a write.
+
+**1. Validation** ([app/safety/sql_validator.py](app/safety/sql_validator.py)). The SQL is parsed with
+sqlglot (Postgres dialect) and checked on the syntax tree, not with string matching, so comments and
+string literals can't hide anything. It must be exactly one statement and read-only. Rejected:
+`INSERT/UPDATE/DELETE/MERGE`, DDL, data-modifying CTEs (`WITH d AS (DELETE ...) SELECT`),
+`SELECT ... FOR UPDATE/SHARE`, `SELECT ... INTO`, `COPY`, `DO`, `SET`, `CALL`, and functions with side
+effects (`pg_terminate_backend`, `pg_read_file`, `lo_*`, `dblink*`, `set_config`, `nextval`,
+`query_to_xml`, advisory locks...). `pg_sleep` is allowed because the timeout bounds it. If the parser
+can't understand the SQL, it is rejected (fail closed).
+
+**2. Execution** ([app/db/executor.py](app/db/executor.py)). Every EXPLAIN, even without ANALYZE, runs as:
+
+```sql
+BEGIN READ ONLY;
+SELECT set_config('statement_timeout', '5000ms', true), set_config('lock_timeout', '1s', true);
+EXPLAIN (FORMAT JSON, ...) <query>;
+ROLLBACK;
+```
+
+`set_config(..., true)` is the function form of `SET LOCAL`, with values sent as bound parameters.
+`ROLLBACK` always runs, even when the query fails.
+
+**3. The database role.** PlanWise connects as `planwise_reader`, a role with `pg_read_all_data`
+(EXPLAIN needs SELECT permission), `default_transaction_read_only = on`, and its own
+`statement_timeout`. Even outside PlanWise, this role cannot write.
+
+Plus: request bodies are capped (plan JSON ≈ 2 MB, SQL 20 KB), and connection errors return a generic
+503 that never echoes host names, users or passwords. Postgres errors map to clean responses:
+syntax/unknown table → 400, permission → 403, timeout → 408, rejected SQL or a write attempt → 422.
+
 ## Rules
 
 `GET /api/v1/rules` lists them. Every finding message includes the real numbers from the plan.
@@ -64,6 +116,15 @@ wall-clock time, floors self time at 0 and caps percentages at 100%.
 | `PARALLEL_NOT_LAUNCHED` | Fewer parallel workers launched than planned | info |
 
 All thresholds live in [app/rules/thresholds.py](app/rules/thresholds.py).
+
+## Testing
+
+```powershell
+pytest                                  # unit tests: no database needed
+.\scripts\run-integration-tests.ps1     # integration tests in a Linux container (needs: docker compose up -d db)
+```
+
+On Linux/macOS (or CI), run the integration tests directly with `pytest -m integration`.
 
 ## License
 

@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
+from app.db.executor import close_all_executors
 from app.main import create_app
 
 
@@ -33,3 +34,4 @@ def make_client() -> Iterator[Callable[..., TestClient]]:
 
     for app in apps:
         app.dependency_overrides.clear()
+    close_all_executors()  # no connection pool may outlive its test
