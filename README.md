@@ -139,6 +139,28 @@ AI_MODEL=<model name>         # e.g. a current Gemini Flash model from aistudio.
 
 All thresholds live in [app/rules/thresholds.py](app/rules/thresholds.py).
 
+## Web UI (`web/`)
+
+React + TypeScript + Vite + Tailwind. Two modes:
+
+- **Paste plan JSON** works with no database. It comes with buttons for real plans captured from the demo DB.
+- **Run SQL** runs the query through `/api/v1/explain`, with optional ANALYZE and planner settings.
+
+The results show a summary bar, a collapsible plan tree (row estimates vs actuals, self-time bars,
+severity badges), node details, and the findings. Click a finding to jump to its node, and use the
+copy button for suggested SQL.
+
+```powershell
+cd web
+npm install
+$env:PLANWISE_API = "http://localhost:8000"   # where the FastAPI server runs
+npm run dev                                   # http://localhost:5173
+```
+
+Accessibility: the plan tree follows the WAI-ARIA tree pattern (↑ ↓ ← → Home End, roving tabindex),
+the tabs follow the tabs pattern, severity is always colour + icon + text, results are announced in a
+live region, and focus is always visible.
+
 ## Testing
 
 ```powershell
@@ -147,6 +169,8 @@ pytest                                  # unit tests: no database needed
 ```
 
 On Linux/macOS (or CI), run the integration tests directly with `pytest -m integration`.
+
+Web: `cd web; npm test` (Vitest) and `npm run typecheck`.
 
 ## License
 
