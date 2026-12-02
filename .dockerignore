@@ -1,0 +1,14 @@
+# Keeps the build context small, and secrets out of the images.
+.git
+.github
+.claude
+.venv
+.env
+.env.*
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+*.egg-info
+**/node_modules
+**/dist
+docs/screenshots

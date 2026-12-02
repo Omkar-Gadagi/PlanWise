@@ -77,12 +77,14 @@ ROLLBACK;
 -- With only 64kB of work_mem the bitmap cannot remember individual rows, so it
 -- degrades to "whole page" (lossy) mode and every row on those pages must be
 -- re-checked ("Heap Blocks: exact=... lossy=...").
+-- The 5-day range is deliberate: at 7 days a Seq Scan costs almost the same, so the
+-- plan flipped depending on which rows ANALYZE happened to sample.
 BEGIN READ ONLY;
 SET LOCAL work_mem = '64kB';
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT count(*), sum(amount)
 FROM orders
-WHERE created_at >= '2024-03-01' AND created_at < '2024-03-08';
+WHERE created_at >= '2024-03-01' AND created_at < '2024-03-06';
 ROLLBACK;
 
 

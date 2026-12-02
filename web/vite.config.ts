@@ -5,8 +5,8 @@ import { defineConfig } from "vitest/config";
 
 // In development the UI runs on http://localhost:5173 and forwards API calls to the
 // FastAPI server, so the browser sees ONE origin (no CORS needed). Point it elsewhere
-// with PLANWISE_API, e.g.  $env:PLANWISE_API="http://localhost:8010"; npm run dev
-const api = process.env.PLANWISE_API ?? "http://localhost:8000";
+// with PLANWISE_API, e.g.  $env:PLANWISE_API="http://127.0.0.1:8010"; npm run dev
+const api = process.env.PLANWISE_API ?? "http://127.0.0.1:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

@@ -1,5 +1,13 @@
-# Phase 0: only the demo database. The api and web services are added in Phase 6.
+# The whole demo with one command:
+#   docker compose up --build        then open http://localhost:5175
+#
+# Only the database (for local development):
 #   docker compose up -d db
+#
+# ${NAME:-default} values can be overridden in a .env file next to this one, e.g.
+# API_PORT=8010 if port 8000 is taken, or AI_PROVIDER / AI_API_KEY / AI_MODEL.
+# Ports are published on 127.0.0.1 only: this demo runs SQL, so it should not be reachable
+# from other machines on the network.
 name: planwise
 
 services:
@@ -11,7 +19,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres # demo only; the app connects as planwise_reader
     ports:
-      - "5434:5432" # pgPulse's database uses 5433, so both can run side by side
+      - "127.0.0.1:5434:5432" # pgPulse's database uses 5433, so both can run side by side
     volumes:
       - planwise_pgdata:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -23,6 +31,34 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+
+  api:
+    build: .
+    environment:
+      # Inside the compose network the database is "db:5432", not localhost:5434.
+      DATABASE_URL: postgresql://planwise_reader:planwise_reader_pw@db:5432/shop
+      CORS_ORIGINS: http://localhost:5173,http://localhost:5175
+      STATEMENT_TIMEOUT_MS: ${STATEMENT_TIMEOUT_MS:-5000}
+      AI_PROVIDER: ${AI_PROVIDER:-none}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-20}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy # wait until the demo data is seeded
+
+  web:
+    build:
+      context: . # repo root: the UI compiles in docs/ and tests/fixtures/
+      dockerfile: web/Dockerfile
+    ports:
+      - "127.0.0.1:5175:8080"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   planwise_pgdata:

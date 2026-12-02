@@ -1,5 +1,7 @@
 # PlanWise
 
+[![CI](https://github.com/Omkar-Gadagi/PlanWise/actions/workflows/ci.yml/badge.svg)](https://github.com/Omkar-Gadagi/PlanWise/actions/workflows/ci.yml)
+
 **PostgreSQL EXPLAIN plan analyzer.** [pgPulse](https://github.com/Omkar-Gadagi/pgPulse) shows *which* queries are slow.
 PlanWise explains *why*, and *how to fix them*.
 
@@ -12,7 +14,28 @@ statement, and can optionally ask an LLM to explain the plan in plain English.
 
 🚧 Work in progress. The full README comes in a later phase.
 
-## Quick start (development, Windows / PowerShell)
+## Quick start (Docker)
+
+```powershell
+docker compose up --build
+```
+
+Open http://localhost:5175, choose **Run SQL**, pick an example and press **Explain query**. The first start builds the
+images and seeds about 1.4 million rows, which takes a minute or two.
+
+| Service | URL | What it is |
+|---|---|---|
+| web | http://localhost:5175 | React UI served by nginx, which forwards `/api` to the API |
+| api | http://localhost:8000/docs | FastAPI (set `API_PORT` in `.env` if 8000 is taken) |
+| db | `127.0.0.1:5434` | Postgres 16 with the demo database `shop` |
+
+All ports are published on `127.0.0.1` only, so the demo is not reachable from your network.
+`docker compose down` stops it; add `-v` to also delete the demo data and re-seed next time.
+
+> **Windows tip:** in scripts, use `127.0.0.1` instead of `localhost`. Windows tries IPv6 first for
+> `localhost`, which adds about 2 seconds to every request.
+
+## Development setup (Windows / PowerShell)
 
 ```powershell
 py -3.12 -m venv .venv
@@ -23,8 +46,6 @@ docker compose up -d db
 uvicorn app.main:app --reload
 ```
 
-Then open http://localhost:8000/health and http://localhost:8000/docs.
-
 The demo database listens on host port **5434** (pgPulse uses 5433, so both can run together).
 
 ## Analyze a plan you already have (no database needed)
@@ -33,7 +54,7 @@ Send the output of `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ...` to `/api/v1/ana
 
 ```powershell
 $body = '{"plan": ' + (Get-Content tests/fixtures/plans/seq_scan_large.json -Raw) + '}'
-Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/analyze-plan -ContentType "application/json" -Body $body | ConvertTo-Json -Depth 100
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/analyze-plan -ContentType "application/json" -Body $body | ConvertTo-Json -Depth 100
 ```
 
 (The plan JSON is inserted as text on purpose: Windows PowerShell 5.1's `ConvertTo-Json`
@@ -50,7 +71,7 @@ wall-clock time, floors self time at 0 and caps percentages at 100%.
 
 ```powershell
 $body = @{ sql = "SELECT * FROM orders WHERE customer_id = 4242"; analyze = $true } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/v1/explain -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/explain -ContentType "application/json" -Body $body
 ```
 
 | Field | Default | Meaning |
@@ -153,7 +174,7 @@ copy button for suggested SQL.
 ```powershell
 cd web
 npm install
-$env:PLANWISE_API = "http://localhost:8000"   # where the FastAPI server runs
+$env:PLANWISE_API = "http://127.0.0.1:8000"   # where the FastAPI server runs
 npm run dev                                   # http://localhost:5173
 ```
 
@@ -171,6 +192,9 @@ pytest                                  # unit tests: no database needed
 On Linux/macOS (or CI), run the integration tests directly with `pytest -m integration`.
 
 Web: `cd web; npm test` (Vitest) and `npm run typecheck`.
+
+GitHub Actions runs all of it on every push and pull request: ruff and the unit tests, the integration
+tests against a Postgres 16 service container, and the web typecheck, tests and build.
 
 ## License
 
