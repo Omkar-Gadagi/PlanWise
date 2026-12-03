@@ -5,28 +5,28 @@ import { CriticalIcon, InfoIcon, WarningIcon } from "./icons";
 // (WCAG 1.4.1 "Use of Color").
 export const SEVERITY_STYLE: Record<
   Severity,
-  { label: string; Icon: typeof CriticalIcon; badge: string; text: string; border: string }
+  { label: string; Icon: typeof CriticalIcon; text: string; tint: string; bar: string }
 > = {
   critical: {
     label: "Critical",
     Icon: CriticalIcon,
-    badge: "bg-red-50 text-red-800 ring-red-200",
-    text: "text-red-700",
-    border: "border-l-red-600",
+    text: "text-critical",
+    tint: "border-critical/30 bg-critical/8",
+    bar: "bg-critical",
   },
   warning: {
     label: "Warning",
     Icon: WarningIcon,
-    badge: "bg-amber-50 text-amber-900 ring-amber-200",
-    text: "text-amber-700",
-    border: "border-l-amber-500",
+    text: "text-warning",
+    tint: "border-warning/30 bg-warning/8",
+    bar: "bg-warning",
   },
   info: {
     label: "Info",
     Icon: InfoIcon,
-    badge: "bg-sky-50 text-sky-900 ring-sky-200",
-    text: "text-sky-700",
-    border: "border-l-sky-500",
+    text: "text-info",
+    tint: "border-info/30 bg-info/8",
+    bar: "bg-info",
   },
 };
 
@@ -40,13 +40,13 @@ interface Props {
 }
 
 export function SeverityBadge({ severity, count, compact = false }: Props) {
-  const { label, Icon, badge } = SEVERITY_STYLE[severity];
+  const { label, Icon, text, tint } = SEVERITY_STYLE[severity];
   // "2 critical", "1 warning" / "2 warnings", "3 info": only "warning" takes a plural.
   const plural = severity === "warning" && count !== 1 ? "s" : "";
   const fullText = count === undefined ? label : `${count} ${label.toLowerCase()}${plural}`;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset ${badge}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${text} ${tint}`}
       title={compact ? fullText : undefined}
     >
       <Icon className="size-3.5 shrink-0" />

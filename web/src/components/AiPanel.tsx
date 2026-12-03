@@ -3,20 +3,19 @@ import { SparklesIcon } from "./icons";
 export function AiPanel({ summary, warning }: { summary?: string; warning?: string }) {
   if (!summary && !warning) return null;
   return (
-    <section
-      aria-label="AI explanation"
-      className="rounded-xl border border-violet-200 bg-violet-50/60 p-4 text-sm shadow-sm"
-    >
-      <h2 className="mb-2 flex items-center gap-2 font-semibold text-violet-900">
-        <SparklesIcon className="size-4" /> Plain-English explanation
-        <span className="text-xs font-normal text-violet-700">
-          (AI-written from the findings above; the findings themselves come from deterministic rules)
-        </span>
+    <section aria-label="AI explanation" className="glass px-6 py-5 text-sm">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <SparklesIcon className="size-4 text-accent" /> In plain English
       </h2>
       {summary ? (
-        <div className="whitespace-pre-line leading-relaxed text-slate-800">{summary}</div>
+        <>
+          <div className="mt-2 max-w-prose leading-relaxed whitespace-pre-line">{summary}</div>
+          <p className="mt-3 text-xs text-muted">
+            Written by AI from the findings below. The findings themselves come from fixed rules.
+          </p>
+        </>
       ) : (
-        <p className="text-slate-700">{warning}</p>
+        <p className="mt-2 text-muted">{warning}</p>
       )}
     </section>
   );

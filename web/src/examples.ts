@@ -97,11 +97,14 @@ export function settingsToText(settings: Record<string, string>): string {
     .join("\n");
 }
 
-export function textToSettings(text: string): Record<string, string> {
+export function parseSettings(text: string): { settings: Record<string, string>; invalid: string[] } {
   const settings: Record<string, string> = {};
+  const invalid: string[] = []; // never ignored: the user would trust a result without the setting
   for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*([\w.]+)\s*=\s*'?(.*?)'?\s*$/.exec(line);
-    if (match && match[1] && match[2]) settings[match[1]] = match[2];
+    if (line.trim() === "") continue;
+    const match = /^\s*(?:SET\s+(?:LOCAL\s+)?)?([\w.]+)\s*(?:=|\s+TO\s+)\s*'?([^']*?)'?\s*;?\s*$/i.exec(line);
+    if (match?.[1] && match[2]) settings[match[1]] = match[2];
+    else invalid.push(line.trim());
   }
-  return settings;
+  return { settings, invalid };
 }

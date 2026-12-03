@@ -1,17 +1,217 @@
 @import "tailwindcss";
+/* Self-hosted: no request leaves this site, and the Content-Security-Policy stays strict. */
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
-@theme {
-  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Design tokens. Components only use these names (bg-card, text-muted...), never raw colours,
+ * so light and dark stay consistent. Every text colour has at least 4.5:1 contrast on glass
+ * over the brightest and the darkest part of the background (contrast.test.ts computes it).
+ */
+:root {
+  color-scheme: light;
+  --bg: #e9eef6;
+  --fg: #0f172a;
+  --muted: #3d495d;
+  --card: rgb(255 255 255 / 0.66);
+  --raised: rgb(255 255 255 / 0.78);
+  --header: rgb(248 250 254 / 0.9); /* content scrolls behind it, so nearly solid */
+  --field: rgb(255 255 255 / 0.72);
+  --line: rgb(15 23 42 / 0.12);
+  --edge: rgb(255 255 255 / 0.95);
+  --shadow: rgb(30 41 82 / 0.14);
+  --thumb: rgb(61 73 93 / 0.45);
+  --accent: #0b5f59;
+  --critical: #a11319;
+  --warning: #7a3802;
+  --info: #085385;
+  /* Filled buttons, the active tab and switches look the same in both themes. */
+  --fill: #0f766e;
+  --fill-fg: #ffffff;
+  --glow-1: rgb(45 212 191 / 0.2);
+  --glow-2: rgb(129 140 248 / 0.2);
 }
 
-/* One consistent, clearly visible keyboard focus style everywhere. */
-:focus-visible {
-  outline: 2px solid var(--color-teal-600);
-  outline-offset: 2px;
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1626;
+  --fg: #eaf0f8;
+  --muted: #b4c0d1;
+  --card: rgb(32 43 66 / 0.62);
+  --raised: rgb(58 72 102 / 0.5);
+  --header: rgb(21 30 49 / 0.93);
+  --field: rgb(14 21 37 / 0.6);
+  --line: rgb(255 255 255 / 0.12);
+  --edge: rgb(255 255 255 / 0.12);
+  --shadow: rgb(3 7 18 / 0.45);
+  --thumb: rgb(180 192 209 / 0.4);
+  --accent: #5eead4;
+  --critical: #ffb3b3;
+  --warning: #fcd34d;
+  --info: #8ad5fd;
+  --glow-1: rgb(20 184 166 / 0.13);
+  --glow-2: rgb(99 102 241 / 0.16);
 }
 
-@media (prefers-reduced-motion: reduce) {
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-field: var(--field);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-fill: var(--fill);
+  --color-fill-fg: var(--fill-fg);
+  --color-critical: var(--critical);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+}
+
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    min-height: 100dvh;
+  }
+
+  /* Soft, even colour behind the glass: no bright spots and no black holes. Fixed and not animated: it costs nothing while scrolling. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+      radial-gradient(110vmax 80vmax at 0% 0%, var(--glow-1), transparent 75%),
+      radial-gradient(110vmax 80vmax at 100% 100%, var(--glow-2), transparent 75%);
+  }
+
+  /* One clearly visible keyboard focus style everywhere. */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Scroll bars in the colours of the theme, and always visible where there is more to see. */
   * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--thumb) transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@layer components {
+  .glass {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 1.25rem;
+    box-shadow:
+      inset 0 1px 0 var(--edge),
+      0 18px 50px -20px var(--shadow);
+    backdrop-filter: blur(22px) saturate(160%);
+  }
+
+  .glass-header {
+    background: var(--header);
+  }
+
+  .field {
+    width: 100%;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 0.875rem;
+    color: var(--fg);
+    transition: border-color 150ms;
+  }
+  .field::placeholder {
+    color: var(--muted);
+  }
+  .field:hover,
+  .field:focus {
+    border-color: var(--accent);
+  }
+
+  /* A part of the page that scrolls by itself. overscroll: reaching its end does not move the page. */
+  .scroll {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    padding: 0.45rem 0.8rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--fg);
+    white-space: nowrap;
+    transition:
+      border-color 150ms,
+      transform 150ms;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  .btn:disabled {
+    opacity: 0.55;
+  }
+
+  .btn-primary {
+    background: var(--fill);
+    border-color: transparent;
+    color: var(--fill-fg);
+    padding: 0.65rem 1.25rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    box-shadow: 0 10px 24px -12px var(--fill);
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+}
+
+/* People who ask their system for less transparency or motion get it. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --card: #ffffff;
+    --header: #ffffff;
+    --raised: #ffffff;
+    --field: #ffffff;
+  }
+  [data-theme="dark"] {
+    --card: #1a2439;
+    --header: #1a2439;
+    --raised: #2a3650;
+    --field: #111a2c;
+  }
+  .glass {
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
   }

@@ -63,6 +63,34 @@ def test_accepts_every_common_input_shape(wrap):
     assert parse_explain(wrap(out)).root.node_type == "Index Scan"
 
 
+def psql_table(text: str, border: str = "") -> str:
+    """The way psql prints a multi-line value."""
+    lines = text.split("\n")
+    body = [f"{border} {line:<40}{'+' if line is not lines[-1] else ' '}{border}" for line in lines]
+    return "\n".join(["      QUERY PLAN", "-" * 42, *body, "(1 row)", ""])
+
+
+@pytest.mark.parametrize("border", ["", "|"])
+def test_accepts_output_copied_from_psql(border):
+    plan = load_plan("stale_stats_nested_loop")
+
+    copied = parse_explain(psql_table(json.dumps(plan, indent=2), border))
+
+    assert copied.root == parse_explain(plan).root
+
+
+def test_text_format_gets_a_helpful_message():
+    text = "Seq Scan on orders  (cost=0.00..20151.00 rows=21 width=47)"
+    with pytest.raises(PlanParseError, match="FORMAT JSON"):
+        parse_explain(text)
+
+
+def test_broken_unicode_inside_pasted_text_is_rejected():
+    text = json.dumps(explain_output(make_node() | {"Filter": "X"})).replace('"X"', '"\\ud800"')
+    with pytest.raises(PlanParseError, match="Unicode"):
+        parse_explain(text)
+
+
 def test_maps_explain_keys_to_snake_case_fields():
     raw = explain_output(
         make_node(
@@ -190,6 +218,39 @@ def test_self_time_is_floored_at_zero():
     )
 
     assert parse_explain(explain_output(tree, execution_ms=40.0)).root.self_time_ms == 0.0
+
+
+def test_cte_time_is_counted_once():
+    # WITH x AS (...): EXPLAIN shows it under the Aggregate (90 ms), but it ran inside the
+    # "CTE Scan on x", whose 95 ms already include those 90.
+    tree = make_node(
+        "Aggregate",
+        actual=(100.0, 1, 1),
+        children=[
+            make_node("Aggregate", actual=(90.0, 10, 1), extra={"Subplan Name": "CTE x"}),
+            make_node("CTE Scan", actual=(95.0, 10, 1), extra={"CTE Name": "x"}),
+        ],
+    )
+
+    root = parse_explain(explain_output(tree, execution_ms=100.0)).root
+
+    assert [n.self_time_ms for n in root.walk()] == [5.0, 90.0, 5.0]
+
+
+def test_cte_read_by_two_scans():
+    tree = make_node(
+        "Hash Join",
+        actual=(100.0, 1, 1),
+        children=[
+            make_node("Seq Scan", actual=(60.0, 10, 1), extra={"Subplan Name": "CTE x"}),
+            make_node("CTE Scan", actual=(40.0, 5, 1), extra={"CTE Name": "x"}),
+            make_node("CTE Scan", actual=(50.0, 10, 1), extra={"CTE Name": "x"}),
+        ],
+    )
+
+    root = parse_explain(explain_output(tree, execution_ms=100.0)).root
+
+    assert [n.self_time_ms for n in root.walk()] == [10.0, 60.0, 0.0, 30.0]
 
 
 def test_never_executed_node_has_zero_self_time():

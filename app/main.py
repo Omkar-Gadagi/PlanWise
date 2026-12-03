@@ -5,8 +5,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from app import __version__
 from app.api import routes_analyze, routes_explain, routes_health, routes_rules, routes_session
@@ -26,6 +28,34 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.message, "code": exc.code},
+        headers=exc.headers,
+    )
+
+
+async def validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's own format is a list that repeats the input. Ours: one sentence, no echo."""
+    assert isinstance(exc, RequestValidationError)
+    problems = []
+    for error in exc.errors()[:5]:
+        # ("body", "sql") -> "sql". Union members add their type name; names are enough.
+        if error["type"] == "json_invalid":
+            problems.append("the request body is not valid JSON")
+            continue
+        where = [str(part) for part in error["loc"][1:2]]
+        problems.append(": ".join([*where, error["msg"]]))
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "; ".join(dict.fromkeys(problems)), "code": "invalid_request"},
+    )
+
+
+async def http_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """404, 405 and unreadable bodies."""
+    assert isinstance(exc, HTTPException)
+    code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "bad_request")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "code": code},
         headers=exc.headers,
     )
 
@@ -73,6 +103,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(AppError, app_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.add_exception_handler(HTTPException, http_error_handler)
 
     app.include_router(routes_health.router)
     app.include_router(routes_session.router, prefix="/api/v1")

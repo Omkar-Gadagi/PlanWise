@@ -9,6 +9,7 @@ export interface PlanNode {
   parent_relationship?: string;
   subplan_name?: string;
   relation_name?: string;
+  cte_name?: string;
   alias?: string;
   index_name?: string;
   join_type?: string;

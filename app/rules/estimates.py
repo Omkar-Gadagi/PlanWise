@@ -14,6 +14,7 @@ Two refinements keep this rule from crying wolf:
 from app.models.findings import Finding, Severity
 from app.models.plan import PlanNode
 from app.rules.base import RuleContext, describe, fmt_int, fmt_rows, register
+from app.rules.sql_helpers import quote_ident
 
 _STOPS_EARLY = {"Limit"}
 _EARLY_STOP_JOINS = {"Semi", "Anti"}
@@ -68,7 +69,7 @@ def row_estimate_mismatch(node: PlanNode, ctx: RuleContext) -> list[Finding]:
             severity=severity,
             message=message,
             suggestion=suggestion,
-            sql_suggestion=f"ANALYZE {table};" if table else None,
+            sql_suggestion=f"ANALYZE {quote_ident(table)};" if table else None,
         )
     ]
 

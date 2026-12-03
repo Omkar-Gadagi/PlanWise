@@ -168,14 +168,18 @@ def _called_functions(tree: exp.Expr, tokens: list) -> set[str]:
     directly followed by "(" (string literals and comments are separate tokens, so text
     inside them is never mistaken for a call).
     """
-    names = {f.name.lower() for f in tree.find_all(exp.Anonymous)}
+    calls = {f.name.lower() for f in tree.find_all(exp.Anonymous)}
+    # "WITH lo_orders(a) AS ..." and "... AS lo_lookup(id, name)" name a table; they call
+    # nothing. A real call with the same name is still in `calls`.
+    aliases = {a.name.lower() for a in tree.find_all(exp.TableAlias)}
+    written = set()
     for current, following in itertools.pairwise(tokens):
         if following.token_type == TokenType.L_PAREN and current.token_type not in (
             TokenType.STRING,
             TokenType.HEREDOC_STRING,
         ):
-            names.add(current.text.lower().strip('"'))
-    return names
+            written.add(current.text.lower().strip('"'))
+    return calls | (written - aliases)
 
 
 def _max_placeholder(tree: exp.Expr) -> int:
@@ -239,7 +243,7 @@ _ENABLE_SETTINGS = [
 ]
 ALLOWED_SETTINGS: dict[str, str] = {
     "work_mem": "memory",
-    "hash_mem_multiplier": "number",
+    "hash_mem_multiplier": "multiplier",
     "random_page_cost": "number",
     "seq_page_cost": "number",
     "effective_cache_size": "memory",
@@ -284,6 +288,7 @@ def validate_settings(settings: dict[str, str] | None) -> dict[str, str]:
 _EXPECTED = {
     "memory": "a size like 64kB, 4MB or 1GB, at most 2GB",
     "number": "a number like 1.5",
+    "multiplier": "a number from 1 to 1000",
     "integer": "a whole number from 0 to 999",
     "boolean": "on or off",
 }
@@ -291,13 +296,15 @@ _EXPECTED = {
 
 def _valid_value(kind: str, value: str) -> bool:
     if kind == "memory":
-        match = _MEMORY.match(value)
+        match = _MEMORY.fullmatch(value)
         if not match:
             return False
         kb = int(match.group(1)) * _UNIT_KB[match.group(2)]
         return 64 <= kb <= _MAX_MEMORY_KB  # Postgres' own minimum for work_mem is 64kB
+    if kind == "multiplier":
+        return bool(_NUMBER.fullmatch(value)) and 1 <= float(value) <= 1000
     if kind == "number":
-        return bool(_NUMBER.match(value))
+        return bool(_NUMBER.fullmatch(value))
     if kind == "integer":
-        return bool(_INTEGER.match(value))
+        return bool(_INTEGER.fullmatch(value))
     return value.lower() in _BOOLEANS

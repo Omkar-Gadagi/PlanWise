@@ -16,6 +16,7 @@ All input problems raise PlanParseError (HTTP 422) with the path of the bad node
 
 import itertools
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -42,6 +43,7 @@ _OPTIONAL_TEXT = {
     "Parent Relationship": "parent_relationship",
     "Subplan Name": "subplan_name",
     "Relation Name": "relation_name",
+    "CTE Name": "cte_name",
     "Alias": "alias",
     "Index Name": "index_name",
     "Join Type": "join_type",
@@ -121,16 +123,50 @@ def parse_explain(raw: Any) -> ParsedPlan:
 # ----------------------------------------------------------------------------- envelope
 
 
+def _parse_text(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        original = exc
+    except (RecursionError, ValueError):  # absurd nesting, or a number with 5000 digits
+        raise PlanParseError("plan is not valid JSON") from None
+
+    try:
+        return json.loads(_strip_psql_decoration(text))
+    except (RecursionError, ValueError):
+        pass
+    if "(cost=" in text:
+        raise PlanParseError(
+            "this is EXPLAIN's text output. PlanWise needs the JSON format: run "
+            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) followed by your query"
+        )
+    raise PlanParseError(
+        f"plan is not valid JSON: {original.msg} (line {original.lineno}, column {original.colno})"
+    )
+
+
+def _strip_psql_decoration(text: str) -> str:
+    """What people copy from psql is the JSON inside a table:
+
+          QUERY PLAN
+    -----------------------
+     [                    +
+       {                  +
+     ...
+    (1 row)
+    """
+    lines = []
+    for line in text.splitlines():
+        line = line.strip().strip("|│").strip()
+        if line == "QUERY PLAN" or re.fullmatch(r"[-+─┼═╪]*|\(\d+ rows?\)", line):
+            continue
+        lines.append(re.sub(r"\s*[+↵]$", "", line))
+    return "\n".join(lines)
+
+
 def _unwrap(raw: Any) -> dict[str, Any]:
     if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise PlanParseError(
-                f"plan is not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})"
-            ) from None
-        except (RecursionError, ValueError):  # absurd nesting, or a number with 5000 digits
-            raise PlanParseError("plan is not valid JSON") from None
+        raw = _parse_text(raw)
 
     if isinstance(raw, list):
         if len(raw) != 1:
@@ -171,7 +207,7 @@ def _build_node(raw: Any, *, path: str, depth: int, ids: Iterator[int]) -> PlanN
         raise PlanParseError(f"plan has more than {MAX_NODES} nodes")
 
     node_type = raw.get("Node Type")
-    if not isinstance(node_type, str) or not node_type:
+    if not isinstance(node_type, str) or not node_type or not _encodable(node_type):
         raise PlanParseError(f"{path}: missing 'Node Type'")
 
     fields: dict[str, Any] = {"id": node_id, "node_type": node_type}
@@ -186,6 +222,8 @@ def _build_node(raw: Any, *, path: str, depth: int, ids: Iterator[int]) -> PlanN
         if value is not None:
             if not isinstance(value, str):
                 raise PlanParseError(f"{path}: '{key}' must be a string")
+            if not _encodable(value):
+                raise PlanParseError(f"{path}: '{key}' is not valid Unicode text")
             fields[name] = value
 
     for key, name in _OPTIONAL_NUMBERS.items():
@@ -199,7 +237,9 @@ def _build_node(raw: Any, *, path: str, depth: int, ids: Iterator[int]) -> PlanN
 
     sort_key = raw.get("Sort Key")
     if sort_key is not None:
-        if not isinstance(sort_key, list) or not all(isinstance(k, str) for k in sort_key):
+        if not isinstance(sort_key, list) or not all(
+            isinstance(k, str) and _encodable(k) for k in sort_key
+        ):
             raise PlanParseError(f"{path}: 'Sort Key' must be a list of strings")
         fields["sort_key"] = sort_key
 
@@ -215,6 +255,14 @@ def _build_node(raw: Any, *, path: str, depth: int, ids: Iterator[int]) -> PlanN
         return PlanNode(**fields)
     except ValidationError as exc:
         raise PlanParseError(f"{path}: {exc.errors()[0]['msg']}") from None
+
+
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _number(value: Any, key: str, path: str) -> int | float:
@@ -252,21 +300,47 @@ def _compute_self_times(root: PlanNode, total_ms: float | None) -> None:
     number of processes to approximate wall-clock time. It is still an approximation
     (workers do not finish at exactly the same moment), so self time is floored at 0 and
     the percentage capped at 100.
+
+    CTEs: EXPLAIN lists WITH x AS (...) as a child of the node it belongs to, but it runs
+    when a "CTE Scan on x" asks for rows, so its time is inside THAT node's total.
+    Subtracting it from the parent as well would count it twice.
     """
     # Explicit stack of (node, how many processes run it in parallel).
     stack: list[tuple[PlanNode, int]] = [(root, 1)]
+    cte_times: list[tuple[str, float]] = []
     while stack:
         node, procs = stack.pop()
         child_procs = _parallel_processes(node) if node.node_type in _GATHER_NODES else procs
         own = _node_time(node, procs)
         if own is not None:
             children = sum(
-                t for c in node.children if (t := _node_time(c, child_procs)) is not None
+                t
+                for c in node.children
+                if not _is_cte(c) and (t := _node_time(c, child_procs)) is not None
             )
-            node.self_time_ms = round(max(0.0, own - children), 3)
+            node.self_time_ms = max(0.0, own - children)
+        for child in node.children:
+            if _is_cte(child):
+                cte_times.append((str(child.subplan_name)[4:], _node_time(child, 1) or 0.0))
+        stack.extend((c, child_procs) for c in node.children)
+
+    nodes = list(root.walk())
+    for name, remaining in cte_times:
+        # Several scans can read one CTE; the first ones to run do the work.
+        for scan in (n for n in nodes if n.cte_name == name and n.self_time_ms):
+            taken = min(scan.self_time_ms or 0.0, remaining)
+            scan.self_time_ms = (scan.self_time_ms or 0.0) - taken
+            remaining -= taken
+
+    for node in nodes:
+        if node.self_time_ms is not None:
+            node.self_time_ms = round(node.self_time_ms, 3)
             if total_ms:
                 node.self_time_pct = round(min(100.0, node.self_time_ms / total_ms * 100), 1)
-        stack.extend((c, child_procs) for c in node.children)
+
+
+def _is_cte(node: PlanNode) -> bool:
+    return (node.subplan_name or "").startswith("CTE ")
 
 
 def _parallel_processes(gather: PlanNode) -> int:

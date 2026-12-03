@@ -29,6 +29,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch {
+    if (init?.signal?.aborted) throw new ApiError("Cancelled", 0, "cancelled");
     throw new ApiError("Cannot reach the PlanWise API. Is the server running?", 0, "network");
   }
   const body: unknown = await response.json().catch(() => null);
@@ -65,11 +66,12 @@ function errorCode(body: unknown): string | undefined {
 export const api = {
   health: () => request<Health>("/health"),
   session: () => request<Session>("/api/v1/session"),
-  explain: (body: ExplainRequest) =>
-    request<PlanAnalysis>("/api/v1/explain", { method: "POST", body: JSON.stringify(body) }),
-  analyzePlan: (plan: unknown, ai: boolean) =>
+  explain: (body: ExplainRequest, signal?: AbortSignal) =>
+    request<PlanAnalysis>("/api/v1/explain", { method: "POST", body: JSON.stringify(body), signal }),
+  analyzePlan: (plan: unknown, ai: boolean, signal?: AbortSignal) =>
     request<PlanAnalysis>("/api/v1/analyze-plan", {
       method: "POST",
+      signal,
       body: JSON.stringify({ plan, ai }),
     }),
 };

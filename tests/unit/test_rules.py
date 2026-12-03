@@ -256,6 +256,17 @@ def sort_node(space_type="Disk", used_kb=10_240, method="external merge"):
     )
 
 
+def test_suggested_statements_quote_unusual_table_names():
+    table = {"Relation Name": "Order Items"}
+    off = explain_output(with_estimate("Seq Scan", 1, 50_000, **table))
+    [estimate] = run("ROW_ESTIMATE_MISMATCH", off)
+    scan = index_only(1000, 1000) | table
+    [fetches] = run("HEAP_FETCHES", explain_output(scan))
+
+    assert estimate.sql_suggestion == 'ANALYZE "Order Items";'
+    assert fetches.sql_suggestion == 'VACUUM (ANALYZE) "Order Items";'
+
+
 class TestSortSpillDisk:
     def test_disk_sort(self):
         [finding] = run("SORT_SPILL_DISK", explain_output(sort_node()))

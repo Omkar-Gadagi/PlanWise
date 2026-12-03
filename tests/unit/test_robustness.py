@@ -73,6 +73,53 @@ def test_pathological_plan_text_is_a_clean_error(text):
         parse_explain(text)
 
 
+@pytest.mark.parametrize(
+    ("url", "body"),
+    [
+        (URL, {"plan": {"Plan": make_node() | {"Filter": "BAD"}}}),
+        (URL, {"plan": "BAD"}),
+        ("/api/v1/explain", {"sql": "SELECT 'BAD'"}),
+        ("/api/v1/explain", {"sql": "SELECT 1", "settings": {"BAD": "1"}}),
+        ("/api/v1/explain", {"BAD": 1}),
+    ],
+    ids=["plan", "plan-text", "sql", "setting", "field-name"],
+)
+def test_half_a_unicode_character_is_a_client_error(make_client, url, body):
+    raw = json.dumps(body).replace("BAD", "\\ud800")
+    response = make_client().post(url, content=raw, headers={"Content-Type": "application/json"})
+
+    assert (response.status_code, response.json()["code"]) == (400, "invalid_text")
+
+
+def test_valid_emoji_escapes_are_fine(make_client):
+    raw = json.dumps({"plan": {"Plan": make_node() | {"Filter": "(a = '\U0001f600')"}}})
+    assert "\\ud83d" in raw  # json.dumps writes an emoji as such a pair
+
+    response = make_client().post(URL, content=raw, headers={"Content-Type": "application/json"})
+
+    assert response.json()["tree"]["filter"] == "(a = '\U0001f600')"
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body", "status", "code"),
+    [
+        ("POST", "/api/v1/explain", {}, 422, "invalid_request"),
+        ("POST", "/api/v1/explain", {"sql": "SELECT 1", "typo": "SECRET"}, 422, "invalid_request"),
+        ("POST", URL, {"plan": 5}, 422, "invalid_request"),
+        ("GET", "/nope", None, 404, "not_found"),
+        ("GET", URL, None, 405, "method_not_allowed"),
+    ],
+)
+def test_every_error_has_a_readable_detail_and_a_code(make_client, method, url, body, status, code):
+    response = make_client(database_url="postgresql://u:p@db.invalid/x").request(
+        method, url, json=body
+    )
+
+    assert (response.status_code, response.json()["code"]) == (status, code)
+    assert isinstance(response.json()["detail"], str)
+    assert "SECRET" not in response.text  # the input is not repeated
+
+
 def test_deeply_nested_request_body_is_a_client_error(make_client):
     body = '{"plan": ' + "[" * 100_000 + "]" * 100_000 + "}"
 

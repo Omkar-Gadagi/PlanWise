@@ -94,6 +94,7 @@ def test_body_that_is_not_json_returns_422(client):
     response = client.post(URL, content=b"{not json", headers={"Content-Type": "application/json"})
 
     assert response.status_code == 422
+    assert response.json()["detail"] == "the request body is not valid JSON"
 
 
 def test_body_over_the_size_limit_returns_413(client):

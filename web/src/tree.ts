@@ -9,15 +9,24 @@ export interface VisibleRow {
   parentId: number | undefined;
 }
 
-/** Rows in display order: a node's children are shown only while it is expanded. */
-export function visibleRows(root: PlanNode, expanded: ReadonlySet<number>): VisibleRow[] {
+/**
+ * Rows in display order: a node's children are shown only while it is expanded.
+ * only: while searching, exactly these nodes are shown and nothing is closed.
+ */
+export function visibleRows(
+  root: PlanNode,
+  expanded: ReadonlySet<number>,
+  only: ReadonlySet<number> | null = null,
+): VisibleRow[] {
   const rows: VisibleRow[] = [];
+  if (only && !only.has(root.id)) return rows;
   const stack: VisibleRow[] = [{ node: root, depth: 1, parentId: undefined }];
   while (stack.length > 0) {
     const row = stack.pop()!;
     rows.push(row);
-    if (expanded.has(row.node.id)) {
+    if (only || expanded.has(row.node.id)) {
       for (let i = row.node.children.length - 1; i >= 0; i--) {
+        if (only && !only.has(row.node.children[i]!.id)) continue;
         stack.push({ node: row.node.children[i]!, depth: row.depth + 1, parentId: row.node.id });
       }
     }
@@ -32,6 +41,33 @@ export function allIds(root: PlanNode): number[] {
     const node = stack.pop()!;
     ids.push(node.id);
     stack.push(...node.children);
+  }
+  return ids;
+}
+
+export function indexNodes(root: PlanNode): Map<number, PlanNode> {
+  const nodes = new Map<number, PlanNode>();
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    nodes.set(node.id, node);
+    stack.push(...node.children);
+  }
+  return nodes;
+}
+
+const OPEN_FULLY_UP_TO = 150;
+
+/** Small plans start fully open. Huge ones would be a wall of text (and slow to draw), so
+ *  they start with the first three levels. */
+export function initiallyExpanded(root: PlanNode): number[] {
+  const all = allIds(root);
+  if (all.length <= OPEN_FULLY_UP_TO) return all;
+  let level = [root];
+  const ids: number[] = [];
+  for (let depth = 0; depth < 2 && ids.length < OPEN_FULLY_UP_TO; depth++) {
+    ids.push(...level.map((n) => n.id));
+    level = level.flatMap((n) => n.children);
   }
   return ids;
 }

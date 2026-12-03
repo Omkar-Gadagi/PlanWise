@@ -84,9 +84,22 @@ export const ExternalIcon = (p: IconProps) => (
   </Svg>
 );
 
-export const DatabaseIcon = (p: IconProps) => (
+export const SearchIcon = (p: IconProps) => (
   <Svg {...p}>
-    <ellipse cx="12" cy="5" rx="9" ry="3" />
-    <path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0" />
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.9-3.9" />
+  </Svg>
+);
+
+export const SunIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+  </Svg>
+);
+
+export const MoonIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M20.99 12.49A9 9 0 1 1 11.51 3a7 7 0 0 0 9.48 9.49" />
   </Svg>
 );

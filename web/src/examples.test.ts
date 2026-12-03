@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXAMPLES, parseExamples, settingsToText, textToSettings } from "./examples";
+import { EXAMPLES, parseExamples, parseSettings, settingsToText } from "./examples";
 
 describe("examples from docs/example-queries.sql", () => {
   it("loads every scenario with SQL, expectations and a captured plan", () => {
@@ -41,11 +41,18 @@ describe("examples from docs/example-queries.sql", () => {
 describe("settings text <-> object", () => {
   it("round-trips", () => {
     const settings = { work_mem: "64kB", enable_seqscan: "off" };
-    expect(textToSettings(settingsToText(settings))).toEqual(settings);
+    expect(parseSettings(settingsToText(settings))).toEqual({ settings, invalid: [] });
   });
 
-  it("ignores blank and malformed lines and strips quotes", () => {
-    expect(textToSettings("work_mem = '4MB'\n\nnot a setting\njit=off")).toEqual({
+  it("reports malformed lines instead of dropping them", () => {
+    expect(parseSettings("work_mem 64kB\n\njit =\nenable_sort=off")).toEqual({
+      settings: { enable_sort: "off" },
+      invalid: ["work_mem 64kB", "jit ="],
+    });
+  });
+
+  it("understands lines copied from psql", () => {
+    expect(parseSettings("SET work_mem = '4MB';\nset local jit to off;").settings).toEqual({
       work_mem: "4MB",
       jit: "off",
     });

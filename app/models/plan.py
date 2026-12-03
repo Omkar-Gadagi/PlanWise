@@ -23,6 +23,7 @@ class PlanNode(BaseModel):
     parent_relationship: str | None = None  # Outer / Inner / InitPlan / SubPlan ...
     subplan_name: str | None = None
     relation_name: str | None = None
+    cte_name: str | None = None  # CTE Scan: which WITH query it reads
     alias: str | None = None
     index_name: str | None = None
     join_type: str | None = None

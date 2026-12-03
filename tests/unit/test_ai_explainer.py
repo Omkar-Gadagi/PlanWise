@@ -248,6 +248,15 @@ def test_huge_plans_are_truncated_in_the_prompt(monkeypatch, analysis):
     assert "... 2 more nodes not shown" in prompt
 
 
+def test_prompt_limits_the_number_of_findings(analysis):
+    many = analysis.model_copy(update={"findings": analysis.findings * 100})
+
+    prompt = build_prompt(many)
+
+    assert prompt.count("suggestion: ") == 30
+    assert "... 270 less severe findings not shown" in prompt
+
+
 def test_settings_never_print_the_api_key():
     settings = Settings(_env_file=None, ai_api_key=SECRET_KEY)
 

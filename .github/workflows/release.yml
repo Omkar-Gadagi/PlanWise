@@ -1,0 +1,25 @@
+name: Release
+
+# Pushing a tag like v1.2.3 publishes a GitHub release with the text from CHANGELOG.md.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write # needed to create the release, nothing else
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check the version and write the release notes
+        run: python scripts/check_version.py "$GITHUB_REF_NAME" --notes > notes.md
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" --title "PlanWise $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

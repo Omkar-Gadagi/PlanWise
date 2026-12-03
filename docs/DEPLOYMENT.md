@@ -55,6 +55,13 @@ password is used, or when CORS allows every origin.
 Leave `DATABASE_URL` and `API_KEYS` empty and run only the API and web images: people can paste plans, and there is
 nothing behind it to attack. With a database, use `ANONYMOUS_ROLE=viewer` to keep pasting open and protect the rest.
 
+## Releasing a new version
+
+1. Set the version in `pyproject.toml`, `app/__init__.py` and `web/package.json`, and describe it in `CHANGELOG.md`.
+2. Push to `main` and wait until CI is green.
+3. `git tag v1.2.3; git push origin v1.2.3`. GitHub Actions checks that the versions match and publishes the release
+   with the text from the changelog.
+
 ## Operating it
 
 | Task | How |

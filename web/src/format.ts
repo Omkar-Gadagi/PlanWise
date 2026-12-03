@@ -32,6 +32,7 @@ export function nodeTarget(node: PlanNode): string {
       node.alias && node.alias !== node.relation_name ? ` ${node.alias}` : "";
     return `on ${node.relation_name}${alias}`;
   }
+  if (node.cte_name) return `on ${node.cte_name}`;
   if (node.index_name) return `using ${node.index_name}`;
   if (node.subplan_name) return node.subplan_name;
   return "";

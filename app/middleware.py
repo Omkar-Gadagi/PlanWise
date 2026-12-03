@@ -4,6 +4,7 @@ Both are raw ASGI classes rather than @app.middleware("http"): they need to see 
 as they stream in, and to set headers on every response, errors included.
 """
 
+import json
 import logging
 import time
 
@@ -25,6 +26,22 @@ _SECURITY_HEADERS = {
 }
 _METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 _QUIET_PATHS = {"/health", "/ready", "/metrics"}  # polled every few seconds
+
+
+def has_broken_text(body: bytes | bytearray) -> bool:
+    """JSON may contain half of a character pair, e.g. "\\ud800". Python accepts it, but such a
+    text cannot be encoded again: not for Postgres, not for the log, not for our response.
+    Checked once here, so no other code has to think about it.
+    """
+    if b"\\ud" not in body.lower():
+        return False  # nearly every request: no such escape at all
+    try:
+        json.dumps(json.loads(body), ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    except (ValueError, RecursionError):
+        return False  # not valid JSON: reported by the normal validation
+    return False
 
 
 class RequestContextMiddleware:
@@ -139,6 +156,17 @@ class BodySizeLimitMiddleware:
                 await self._reject(scope, receive, send)
                 return
             more_body = message.get("more_body", False)
+
+        if has_broken_text(body):
+            response = JSONResponse(
+                status_code=400,
+                content={
+                    "detail": "the request contains text that is not valid Unicode",
+                    "code": "invalid_text",
+                },
+            )
+            await response(scope, receive, send)
+            return
 
         replayed = False
 

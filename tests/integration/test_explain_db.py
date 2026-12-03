@@ -197,6 +197,21 @@ def test_settings_apply_only_to_that_query(db_client):
     assert "HASH_MULTI_BATCH" not in {f["rule_id"] for f in default.json()["findings"]}
 
 
+def test_self_times_of_a_cte_query_do_not_exceed_the_total(db_client):
+    sql = (
+        "WITH x AS MATERIALIZED (SELECT customer_id, sum(amount) AS s FROM orders "
+        "GROUP BY customer_id) SELECT count(*) FROM x WHERE s > 100"
+    )
+    body = {"sql": sql, "analyze": True, "settings": {"max_parallel_workers_per_gather": "0"}}
+
+    def self_times(node):
+        return node["self_time_ms"] + sum(self_times(c) for c in node["children"])
+
+    tree = db_client.post(URL, json=body).json()["tree"]
+
+    assert self_times(tree) == pytest.approx(tree["actual_total_time_ms"], rel=0.02)
+
+
 # ----------------------------------------------------------------------------- scenarios
 
 

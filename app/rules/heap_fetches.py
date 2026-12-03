@@ -3,6 +3,7 @@
 from app.models.findings import Finding, Severity
 from app.models.plan import PlanNode
 from app.rules.base import RuleContext, describe, fmt_int, fmt_rows, register, total
+from app.rules.sql_helpers import quote_ident
 
 
 @register(
@@ -40,6 +41,6 @@ def heap_fetches(node: PlanNode, ctx: RuleContext) -> list[Finding]:
             node,
             message=message,
             suggestion=suggestion,
-            sql_suggestion=f"VACUUM (ANALYZE) {table};" if table else None,
+            sql_suggestion=f"VACUUM (ANALYZE) {quote_ident(table)};" if table else None,
         )
     ]

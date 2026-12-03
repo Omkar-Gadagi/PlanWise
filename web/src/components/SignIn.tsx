@@ -28,53 +28,48 @@ export function SignIn({ onSignIn, onCancel, notice }: Props) {
   }
 
   return (
-    <section
-      aria-labelledby={`${id}-title`}
-      className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
-    >
-      <h2 id={`${id}-title`} className="text-lg font-semibold">
+    <section aria-labelledby={`${id}-title`} className="glass mx-auto max-w-md p-7 sm:mt-10">
+      <h2 id={`${id}-title`} className="text-xl font-semibold tracking-tight">
         Sign in
       </h2>
-      <p className="mt-1 text-sm text-slate-600">
+      <p className="mt-1.5 text-sm text-muted">
         {notice ?? "This server needs an API key. Ask the person who runs it for one."}
       </p>
-      <form onSubmit={submit} className="mt-4 space-y-3">
-        <label htmlFor={`${id}-key`} className="block text-sm font-medium">
-          API key
-        </label>
-        <input
-          id={`${id}-key`}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          aria-invalid={error !== null}
-          aria-describedby={error ? `${id}-error` : undefined}
-          placeholder="pw_…"
-          className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-sm focus:border-teal-600"
-        />
-        {error && (
-          <p id={`${id}-error`} role="alert" className="text-sm text-red-700">
-            {error}
-          </p>
-        )}
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={!key.trim() || busy}
-            className="rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
+      <form onSubmit={submit} className="mt-6 space-y-4">
+        <div>
+          <label htmlFor={`${id}-key`} className="mb-1.5 block text-sm font-medium">
+            API key
+          </label>
+          <input
+            id={`${id}-key`}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            aria-invalid={error !== null}
+            aria-describedby={error ? `${id}-error` : undefined}
+            placeholder="pw_…"
+            className="field px-3.5 py-2.5 font-mono text-sm"
+          />
+          {error && (
+            <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-critical">
+              {error}
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="submit" disabled={!key.trim() || busy} className="btn btn-primary flex-1">
             {busy ? "Checking…" : "Sign in"}
           </button>
           {onCancel && (
-            <button type="button" onClick={onCancel} className="text-sm font-medium text-slate-600 hover:text-slate-900">
+            <button type="button" onClick={onCancel} className="btn py-2.5">
               Cancel
             </button>
           )}
         </div>
       </form>
-      <p className="mt-4 text-xs text-slate-500">The key stays in this browser tab and is forgotten when you close it.</p>
+      <p className="mt-5 text-xs text-muted">The key stays in this browser tab and is forgotten when you close it.</p>
     </section>
   );
 }

@@ -134,8 +134,8 @@ def executed(node: PlanNode) -> bool:
 def describe(node: PlanNode) -> str:
     """'node #2 (Parallel Seq Scan on orders)': how findings refer to a node."""
     kind = f"Parallel {node.node_type}" if node.parallel_aware else node.node_type
-    if node.relation_name:
-        kind += f" on {node.relation_name}"
+    if node.relation_name or node.cte_name:
+        kind += f" on {node.relation_name or node.cte_name}"
     elif node.index_name:
         kind += f" using {node.index_name}"
     return f"node #{node.id} ({kind})"

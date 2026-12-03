@@ -24,10 +24,14 @@ parallel workers are averaged, buffer counts include the children.
 
 - **10 rules**, each checked against real plans from a 1.4-million-row demo database
 - **Run SQL** through a read-only path with three independent safety layers, or **paste a plan JSON**
-  with no database at all
+  with no database at all, also copied straight from `psql`
+- **Before and after**: keep a run as the baseline, change something, and see what got faster and which findings
+  are gone
+- **Search and filters** for the plan (slow nodes, bad estimates, nodes with findings) and for the findings
+- **Reports**: copy an analysis as Markdown into an issue or pull request
 - **`$1` placeholders** from `pg_stat_statements` work, through `EXPLAIN (GENERIC_PLAN)`
 - **API keys with three roles**, rate limits, an audit log without SQL text, and Prometheus metrics
-- **Web UI** with a keyboard-accessible plan tree and no violations in an automated WCAG AA scan
+- **Web UI** in dark or light glass, usable by keyboard and on a phone, with no violations in an automated WCAG AA scan
 - **Optional AI summary** (Gemini, or any OpenAI-compatible API including local Ollama)
 - **Works with pgPulse**: an "Analyze with PlanWise" button next to every slow query
 
@@ -39,7 +43,7 @@ You need Docker. Nothing else.
 docker compose up --build
 ```
 
-Open **http://localhost:5175**, choose **Run SQL**, pick an example and press **Explain query**. The
+Open **http://localhost:5175**, pick an example and press **Explain query**. The
 first start builds the images and seeds the demo data, which takes a minute or two.
 
 | Service | Address | What it is |
@@ -50,6 +54,14 @@ first start builds the images and seeds the demo data, which takes a minute or t
 
 Everything is published on `127.0.0.1` only. `docker compose down` stops it, `-v` also deletes the data.
 For a real server, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+### Did the fix help?
+
+Press **Compare with next run**, change something and run the query again. A suggestion is a hypothesis, and this is
+the test. In this example more `work_mem` did remove the spill to disk, but the query became slower, because Postgres
+no longer used parallel workers:
+
+![Comparison: the sort no longer spills to disk, but the query is slower](docs/screenshots/compare.png)
 
 ## Using the API
 
@@ -184,7 +196,8 @@ has a query for every rule.
 
 **Self time** is the time in a node minus the time in its children. Postgres reports averages per loop, so
 PlanWise multiplies by the loops. Below a `Gather` several processes work at the same time, so it divides by
-their number. That makes self time in parallel plans an approximation.
+their number. That makes self time in parallel plans an approximation. The time of a `WITH` query is counted where it
+is defined, not a second time in the scan that reads it.
 
 ## Optional AI explanation
 
@@ -262,7 +275,7 @@ dependencies for known vulnerabilities. [docs/TESTING.md](docs/TESTING.md) has a
 - [Use it with pgPulse](docs/PGPULSE.md)
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-**Ideas for later:** comparing two plans (before and after an index), hypothetical indexes with HypoPG, more rules
+**Ideas for later:** hypothetical indexes with HypoPG, more rules
 (missing `LIMIT`, JIT overhead), a shared rate limiter for several replicas.
 
 ## License

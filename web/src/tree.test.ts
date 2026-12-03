@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ancestorIds, parentMap, treeKey, visibleRows } from "./tree";
+import { ancestorIds, indexNodes, initiallyExpanded, parentMap, treeKey, visibleRows } from "./tree";
 import type { PlanNode } from "./types";
 
 // Same idea as make_node() in the Python tests: a tiny tree with known shape.
@@ -62,6 +62,25 @@ describe("treeKey (WAI-ARIA tree keyboard pattern)", () => {
       kind: "focus",
       id: 1,
     });
+  });
+});
+
+describe("big plans", () => {
+  it("opens small plans fully and big ones only at the top", () => {
+    expect(initiallyExpanded(root).sort()).toEqual([1, 2, 3, 4]);
+    let id = 1;
+    const wide = node(id++, Array.from({ length: 50 }, () => node(id++, [node(id++), node(id++)])));
+    expect(visibleRows(wide, new Set(initiallyExpanded(wide))).length).toBe(151);
+    const bigger = node(0, [wide, node(999)]);
+    expect(visibleRows(bigger, new Set(initiallyExpanded(bigger))).length).toBe(53);
+  });
+
+  it("indexes 5,000 nodes quickly", () => {
+    let deep = node(5000);
+    for (let i = 4999; i > 0; i--) deep = node(i, [deep]);
+    const started = performance.now();
+    expect(indexNodes(deep).size).toBe(5000);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 

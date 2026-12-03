@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
-MAX_PROMPT_NODES = 60  # huge plans are summarised; findings are always included
+MAX_PROMPT_NODES = 60  # huge plans are summarised
+MAX_PROMPT_FINDINGS = 30  # the most severe ones come first
 MAX_CONDITION_CHARS = 120
 MAX_SUMMARY_CHARS = 4000
 CACHE_SIZE = 256
@@ -92,11 +93,14 @@ def build_prompt(analysis: PlanAnalysis) -> str:
     lines.append("")
     if analysis.findings:
         lines.append("FINDINGS (from the rules engine)")
-        for f in analysis.findings:
+        for f in analysis.findings[:MAX_PROMPT_FINDINGS]:
             lines.append(f"- [{f.severity.value}] {f.rule_id} at #{f.node_id}: {f.message}")
             lines.append(f"  suggestion: {f.suggestion}")
             if f.sql_suggestion:
                 lines.append(f"  suggested SQL: {f.sql_suggestion}")
+        if len(analysis.findings) > MAX_PROMPT_FINDINGS:
+            hidden = len(analysis.findings) - MAX_PROMPT_FINDINGS
+            lines.append(f"... {hidden} less severe findings not shown")
     else:
         lines.append("FINDINGS: none")
     return "\n".join(lines)

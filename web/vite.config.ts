@@ -10,6 +10,8 @@ const api = process.env.PLANWISE_API ?? "http://127.0.0.1:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Never turn small files into data: URLs: the Content-Security-Policy only allows files.
+  build: { assetsInlineLimit: 0 },
   server: {
     port: 5173,
     proxy: { "/api": api, "/health": api },
