@@ -110,6 +110,33 @@ def test_rejects_unsafe_sql(sql, code):
     assert excinfo.value.status_code == 422
 
 
+@pytest.mark.parametrize("depth", [500, 5_000])
+def test_absurd_nesting_is_rejected_instead_of_crashing(depth):
+    # sqlglot parses recursively: this raised RecursionError, a 500 for the client.
+    with pytest.raises(SqlRejectedError) as excinfo:
+        validate_sql("SELECT " + "(" * depth + "1" + ")" * depth)
+    assert excinfo.value.code == "unparseable_sql"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        r"""SELECT U&"set\005fconfig"('statement_timeout', '0', false)""",
+        r"""SELECT '\', pg_cancel_backend(1), '\'""",  # is the backslash an escape?
+        r"""SELECT E'\'', pg_cancel_backend(1), E'\''""",
+        "SELECT 1 /* /* nested */ */, pg_cancel_backend(1)",
+        "SELECT $a$ $b$ $a$, pg_cancel_backend(1), $b$ $b$",
+        "SELECT pg_cancel_backend /* gap */ (1)",
+        "SELECT pg_cancel_backend\n(1)",
+    ],
+    ids=["unicode-escape", "backslash", "e-string", "comment", "dollar", "gap", "newline"],
+)
+def test_parser_differentials_cannot_hide_a_call(sql):
+    """Places where sqlglot and Postgres could disagree about what is text and what is code."""
+    with pytest.raises(SqlRejectedError):
+        validate_sql(sql)
+
+
 def test_there_are_at_least_20_reject_cases():
     assert len(REJECTED) >= 20
 

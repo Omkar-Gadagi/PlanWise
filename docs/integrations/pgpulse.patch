@@ -1,0 +1,643 @@
+diff --git a/.env.example b/.env.example
+index 8efc138..1966cbc 100644
+--- a/.env.example
++++ b/.env.example
+@@ -59,6 +59,14 @@ LOGIN_RATE_LIMIT=10
+ # so rate limiting sees the real client IP. Leave empty when the API is reached directly.
+ TRUST_PROXY=
+ 
++# ── PlanWise (optional) ──
++# Shows "Analyze with PlanWise" in the query drawer. Empty = hidden.
++# From inside Docker, a PlanWise on this computer is http://host.docker.internal:8000
++PLANWISE_URL=
++# A PlanWise API key with the analyst role (empty if PlanWise runs without keys)
++PLANWISE_API_KEY=
++PLANWISE_TIMEOUT_MS=10000
++
+ # ── Web ──
+ # Port of the UI: `npm run dev:web` (Vite) listens on it, and in Docker it's the host port.
+ WEB_PORT=5173
+diff --git a/README.md b/README.md
+index b2ef623..ef9b91e 100644
+--- a/README.md
++++ b/README.md
+@@ -59,6 +59,10 @@ npm run dev:server                      # API on http://localhost:4000
+ npm run dev:web                         # UI on http://localhost:5173
+ ```
+ 
++### Why is this query slow? (optional)
++
++pgPulse shows *which* queries are slow. Its companion [PlanWise](https://github.com/Omkar-Gadagi/PlanWise) explains *why* and suggests a fix. Set `PLANWISE_URL` (and `PLANWISE_API_KEY`) in `.env` and the query drawer gets an **Analyze with PlanWise** button. The query is only planned, never run again. Setup for running both: [PlanWise docs/PGPULSE.md](https://github.com/Omkar-Gadagi/PlanWise/blob/main/docs/PGPULSE.md).
++
+ ### Tests
+ 
+ ```bash
+diff --git a/apps/server/src/config.js b/apps/server/src/config.js
+index ff48fb5..fae9417 100644
+--- a/apps/server/src/config.js
++++ b/apps/server/src/config.js
+@@ -58,6 +58,11 @@ export const config = Object.freeze({
+   sampleIntervalMs: integer('SAMPLE_INTERVAL_MS', 60000),
+   alertIntervalMs: integer('ALERT_INTERVAL_MS', 10000),
+ 
++  // ── PlanWise (optional): "Why is this slow?" in the query drawer ──
++  planwiseUrl: (process.env.PLANWISE_URL || '').trim().replace(/\/+$/, ''),
++  planwiseApiKey: process.env.PLANWISE_API_KEY || '',
++  planwiseTimeoutMs: integer('PLANWISE_TIMEOUT_MS', 10000),
++
+   // ── Authentication ──
+   /** Created as the first admin when the users table is empty. */
+   adminEmail: process.env.ADMIN_EMAIL || '',
+diff --git a/apps/server/src/lib/planwise.js b/apps/server/src/lib/planwise.js
+new file mode 100644
+index 0000000..c46ff0f
+--- /dev/null
++++ b/apps/server/src/lib/planwise.js
+@@ -0,0 +1,71 @@
++// Client for PlanWise (https://github.com/Omkar-Gadagi/PlanWise), which explains WHY a
++// query is slow. Optional: without PLANWISE_URL the feature does not exist.
++//
++// Only the pgPulse server talks to PlanWise. The browser never sees the PlanWise API key.
++import { config } from '../config.js';
++import { describeError } from './errors.js';
++
++const MAX_FINDINGS = 5;
++
++export class PlanWiseError extends Error {
++  /** @param {number} status HTTP status pgPulse should answer with */
++  constructor(message, status) {
++    super(message);
++    this.status = status;
++  }
++}
++
++/** What PlanWise's answer means for a pgPulse user. */
++function toError(status, body) {
++  const detail = typeof body?.detail === 'string' ? body.detail : `HTTP ${status}`;
++  if (status === 401 || status === 403) {
++    // Our key is wrong or lacks the analyst role: an admin problem, not the user's.
++    return new PlanWiseError('PlanWise rejected the API key configured in pgPulse (PLANWISE_API_KEY)', 502);
++  }
++  if (status === 429) return new PlanWiseError('PlanWise is busy, try again in a minute', 429);
++  if (status >= 500) return new PlanWiseError(`PlanWise is not available: ${detail}`, 502);
++  if (body?.code === 'not_a_select') return new PlanWiseError('PlanWise only analyzes SELECT statements', 422);
++  return new PlanWiseError(`PlanWise could not analyze this statement: ${detail}`, 422);
++}
++
++/**
++ * Plan one statement (never runs it) and return the findings, most severe first.
++ * @param {string} sql statement text from pg_stat_statements, usually with $1 placeholders
++ */
++export async function analyzeWithPlanWise(sql, { fetchImpl = fetch } = {}) {
++  let res;
++  let body;
++  try {
++    res = await fetchImpl(`${config.planwiseUrl}/api/v1/explain`, {
++      method: 'POST',
++      headers: {
++        'Content-Type': 'application/json',
++        ...(config.planwiseApiKey ? { Authorization: `Bearer ${config.planwiseApiKey}` } : {}),
++      },
++      // analyze: false, always. pgPulse must never add load by re-running slow queries.
++      body: JSON.stringify({ sql, analyze: false }),
++      redirect: 'error', // never send the key to wherever a redirect points
++      signal: AbortSignal.timeout(config.planwiseTimeoutMs),
++    });
++    body = await res.json().catch(() => null);
++  } catch (err) {
++    console.warn('[planwise] request failed:', describeError(err));
++    throw new PlanWiseError('Could not reach PlanWise', 502);
++  }
++  if (!res.ok) throw toError(res.status, body);
++  if (!Array.isArray(body?.findings)) throw new PlanWiseError('Unexpected answer from PlanWise', 502);
++
++  return {
++    genericPlan: Boolean(body.summary?.generic_plan),
++    totalCost: body.summary?.total_cost ?? null,
++    totalFindings: body.findings.length,
++    findings: body.findings.slice(0, MAX_FINDINGS).map((f) => ({
++      ruleId: String(f.rule_id),
++      severity: ['critical', 'warning', 'info'].includes(f.severity) ? f.severity : 'info',
++      title: String(f.title),
++      message: String(f.message),
++      suggestion: String(f.suggestion),
++      sqlSuggestion: f.sql_suggestion ? String(f.sql_suggestion) : null,
++    })),
++  };
++}
+diff --git a/apps/server/src/routes/queries.js b/apps/server/src/routes/queries.js
+index a5770aa..66f787e 100644
+--- a/apps/server/src/routes/queries.js
++++ b/apps/server/src/routes/queries.js
+@@ -1,7 +1,10 @@
+ // GET /api/queries?sort=total_time&limit=50&search=orders
+ // GET /api/queries/:queryId
++// POST /api/queries/:queryId/analyze   (only with PLANWISE_URL)
+ // Input is validated here; queries.js only ever receives safe values.
+ import { Router } from 'express';
++import { rateLimit } from 'express-rate-limit';
++import { config } from '../config.js';
+ import {
+   SORTS,
+   DEFAULT_SORT,
+@@ -11,6 +14,7 @@ import {
+   getQuery,
+ } from '../collectors/queries.js';
+ import { describeError } from '../lib/errors.js';
++import { PlanWiseError, analyzeWithPlanWise } from '../lib/planwise.js';
+ 
+ const MAX_SEARCH_LENGTH = 200;
+ // pg_stat_statements queryid is a signed 64-bit integer
+@@ -70,8 +74,43 @@ queriesRouter.get('/queries/:queryId', async (req, res) => {
+   try {
+     const query = await getQuery(queryId);
+     if (!query) return res.status(404).json({ error: 'Query not found' });
+-    res.json(query);
++    // The UI shows the PlanWise panel only where it is configured
++    res.json({ ...query, planwiseEnabled: Boolean(config.planwiseUrl) });
+   } catch (err) {
+     unavailable(res, err);
+   }
+ });
++
++// The client sends only a query id. The SQL always comes from pg_stat_statements, so this
++// cannot be used to send arbitrary SQL to PlanWise with pgPulse's key.
++const analyzeLimit = rateLimit({
++  windowMs: 60_000,
++  limit: 20,
++  keyGenerator: (req) => `user:${req.user.id}`, // requireAuth has already run
++  standardHeaders: 'draft-8',
++  legacyHeaders: false,
++  message: { error: 'Too many analyses, try again in a minute' },
++});
++
++queriesRouter.post('/queries/:queryId/analyze', analyzeLimit, async (req, res) => {
++  if (!config.planwiseUrl) return res.status(404).json({ error: 'PlanWise is not configured' });
++  const { queryId } = req.params;
++  if (!QUERY_ID_PATTERN.test(queryId) || !fitsInBigint(queryId)) {
++    return res.status(400).json({ error: 'queryId must be a 64-bit integer' });
++  }
++
++  let query;
++  try {
++    query = await getQuery(queryId);
++  } catch (err) {
++    return unavailable(res, err);
++  }
++  if (!query) return res.status(404).json({ error: 'Query not found' });
++
++  try {
++    res.json(await analyzeWithPlanWise(query.query));
++  } catch (err) {
++    if (!(err instanceof PlanWiseError)) throw err;
++    res.status(err.status).json({ error: err.message });
++  }
++});
+diff --git a/apps/server/test/integration/api.test.js b/apps/server/test/integration/api.test.js
+index 0d0c332..1ea2ee3 100644
+--- a/apps/server/test/integration/api.test.js
++++ b/apps/server/test/integration/api.test.js
+@@ -4,6 +4,7 @@
+ import { after, before, describe, test } from 'node:test';
+ import assert from 'node:assert/strict';
+ import { randomBytes } from 'node:crypto';
++import { createServer } from 'node:http';
+ import request from 'supertest';
+ 
+ // Must be set before the app (and its config) is imported
+@@ -11,6 +12,21 @@ process.env.NODE_ENV = 'test';
+ process.env.LOGIN_RATE_LIMIT ??= '5';
+ process.env.CORS_ORIGIN ??= 'http://localhost:5173';
+ 
++// A stand-in for PlanWise that records what pgPulse sends it
++const planwiseCalls = [];
++const planwise = createServer((req, res) => {
++  let body = '';
++  req.on('data', (chunk) => (body += chunk));
++  req.on('end', () => {
++    planwiseCalls.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
++    res.setHeader('Content-Type', 'application/json');
++    res.end(JSON.stringify({ summary: { generic_plan: true, total_cost: 1 }, findings: [] }));
++  });
++});
++await new Promise((resolve) => planwise.listen(0, '127.0.0.1', resolve));
++process.env.PLANWISE_URL = `http://127.0.0.1:${planwise.address().port}`;
++process.env.PLANWISE_API_KEY = 'pw_integration';
++
+ const { createApp } = await import('../../src/app.js');
+ const { migrateAppDb } = await import('../../src/db/migrate.js');
+ const { appQuery, appPool } = await import('../../src/db/app.js');
+@@ -44,6 +60,7 @@ after(async () => {
+   await appQuery("DELETE FROM alert_rules WHERE name LIKE $1", [`it-${run}%`]);
+   await appQuery("DELETE FROM users WHERE email LIKE $1", [`%-${run}@test.local`]);
+   await Promise.all([appPool.end(), targetPool.end()]);
++  planwise.close();
+ });
+ 
+ describe('public endpoints', () => {
+@@ -232,6 +249,36 @@ describe('monitoring endpoints', () => {
+     for (const q of res.body.queries) assert.equal(typeof q.percentOfTotal, 'number');
+   });
+ 
++  test('analyze sends the recorded SQL to PlanWise, never SQL from the client', async () => {
++    const list = await request(app).get('/api/queries?limit=1').set('Cookie', viewerCookie);
++    const { queryId, query } = list.body.queries[0];
++    const detail = await request(app).get(`/api/queries/${queryId}`).set('Cookie', viewerCookie);
++    assert.equal(detail.body.planwiseEnabled, true);
++
++    const res = await request(app)
++      .post(`/api/queries/${queryId}/analyze`)
++      .set('Cookie', viewerCookie)
++      .send({ sql: 'SELECT evil()' });
++
++    assert.equal(res.status, 200);
++    assert.deepEqual(res.body.findings, []);
++    assert.deepEqual(planwiseCalls.at(-1), {
++      url: '/api/v1/explain',
++      auth: 'Bearer pw_integration',
++      body: { sql: query, analyze: false },
++    });
++  });
++
++  test('analyze requires a session, the right origin and a valid id', async () => {
++    const before = planwiseCalls.length;
++    const post = (id) => request(app).post(`/api/queries/${id}/analyze`);
++    assert.equal((await post('1')).status, 401);
++    assert.equal((await post('1').set('Cookie', viewerCookie).set('Origin', 'https://evil.example')).status, 403);
++    assert.equal((await post('abc').set('Cookie', viewerCookie)).status, 400);
++    assert.equal((await post('1').set('Cookie', viewerCookie)).status, 404);
++    assert.equal(planwiseCalls.length, before);
++  });
++
+   test('activity returns sessions with blocking info', async () => {
+     const res = await request(app).get('/api/activity').set('Cookie', viewerCookie);
+     assert.equal(res.status, 200);
+diff --git a/apps/server/test/unit/planwise.test.js b/apps/server/test/unit/planwise.test.js
+new file mode 100644
+index 0000000..b7bd3b4
+--- /dev/null
++++ b/apps/server/test/unit/planwise.test.js
+@@ -0,0 +1,87 @@
++// PlanWise client: what is sent, and how every kind of answer is translated.
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++
++process.env.TARGET_DATABASE_URL ??= 'postgres://u:p@localhost/x';
++process.env.APP_DATABASE_URL ??= 'postgres://u:p@localhost/x';
++process.env.PLANWISE_URL = 'http://planwise.test/';
++process.env.PLANWISE_API_KEY = 'pw_secret';
++const { analyzeWithPlanWise } = await import('../../src/lib/planwise.js');
++
++const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
++const finding = {
++  rule_id: 'SEQ_SCAN_LARGE',
++  severity: 'critical',
++  node_id: 2,
++  title: 'Large scan',
++  message: 'reads 500,000 rows',
++  suggestion: 'Add an index',
++  sql_suggestion: 'CREATE INDEX ...',
++};
++
++test('plans the statement without running it and sends the key in a header', async () => {
++  let call;
++  const result = await analyzeWithPlanWise('SELECT $1', {
++    fetchImpl: async (url, init) => {
++      call = { url, init };
++      return new Response(JSON.stringify({ summary: { generic_plan: true, total_cost: 12 }, findings: [finding] }));
++    },
++  });
++
++  assert.equal(call.url, 'http://planwise.test/api/v1/explain');
++  assert.equal(call.init.headers.Authorization, 'Bearer pw_secret');
++  assert.deepEqual(JSON.parse(call.init.body), { sql: 'SELECT $1', analyze: false });
++  assert.equal(call.init.redirect, 'error');
++  assert.deepEqual(result, {
++    genericPlan: true,
++    totalCost: 12,
++    totalFindings: 1,
++    findings: [
++      {
++        ruleId: 'SEQ_SCAN_LARGE',
++        severity: 'critical',
++        title: 'Large scan',
++        message: 'reads 500,000 rows',
++        suggestion: 'Add an index',
++        sqlSuggestion: 'CREATE INDEX ...',
++      },
++    ],
++  });
++});
++
++test('returns at most five findings but reports how many there were', async () => {
++  const result = await analyzeWithPlanWise('SELECT 1', {
++    fetchImpl: reply(200, { summary: {}, findings: Array(8).fill(finding) }),
++  });
++  assert.equal(result.findings.length, 5);
++  assert.equal(result.totalFindings, 8);
++});
++
++for (const [name, status, body, expected, message] of [
++  ['an UPDATE', 422, { code: 'not_a_select', detail: 'x' }, 422, /only analyzes SELECT/],
++  ['unparseable SQL', 422, { code: 'unparseable_sql', detail: 'could not parse' }, 422, /could not parse/],
++  ['a wrong key', 401, { code: 'unauthenticated' }, 502, /PLANWISE_API_KEY/],
++  ['a rate limit', 429, { code: 'rate_limited' }, 429, /busy/],
++  ['a server error', 503, { detail: 'the database is not reachable right now' }, 502, /not available/],
++  ['nonsense', 200, { hello: 1 }, 502, /Unexpected answer/],
++]) {
++  test(`${name} becomes HTTP ${expected}`, async () => {
++    await assert.rejects(analyzeWithPlanWise('SELECT 1', { fetchImpl: reply(status, body) }), (err) => {
++      assert.equal(err.status, expected);
++      assert.match(err.message, message);
++      assert.doesNotMatch(err.message, /pw_secret/);
++      return true;
++    });
++  });
++}
++
++test('an unreachable PlanWise is a 502 without internal details', async () => {
++  const fetchImpl = async () => {
++    throw new Error('connect ECONNREFUSED 10.0.0.5:8000');
++  };
++  await assert.rejects(analyzeWithPlanWise('SELECT 1', { fetchImpl }), (err) => {
++    assert.equal(err.status, 502);
++    assert.equal(err.message, 'Could not reach PlanWise');
++    return true;
++  });
++});
+diff --git a/apps/web/src/components/queries/PlanWisePanel.test.tsx b/apps/web/src/components/queries/PlanWisePanel.test.tsx
+new file mode 100644
+index 0000000..645fc97
+--- /dev/null
++++ b/apps/web/src/components/queries/PlanWisePanel.test.tsx
+@@ -0,0 +1,51 @@
++import { afterEach, expect, test, vi } from 'vitest'
++import { render, screen } from '@testing-library/react'
++import userEvent from '@testing-library/user-event'
++import { PlanWisePanel } from './PlanWisePanel'
++
++const finding = {
++  ruleId: 'SEQ_SCAN_LARGE',
++  severity: 'critical',
++  title: 'Large sequential scan',
++  message: 'reads about 500,000 rows',
++  suggestion: 'Add an index.',
++  sqlSuggestion: 'CREATE INDEX CONCURRENTLY ON orders_archive (customer_id);',
++}
++
++function answer(status: number, body: unknown) {
++  const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status }))
++  vi.stubGlobal('fetch', fetchMock)
++  return fetchMock
++}
++
++afterEach(() => vi.unstubAllGlobals())
++
++test('asks only when clicked, then shows findings with severity in words', async () => {
++  const fetchMock = answer(200, { genericPlan: true, totalCost: 1, totalFindings: 1, findings: [finding] })
++  render(<PlanWisePanel queryId="-42" />)
++  expect(fetchMock).not.toHaveBeenCalled()
++
++  await userEvent.click(screen.getByRole('button', { name: 'Analyze with PlanWise' }))
++
++  expect(await screen.findByText(/Critical/)).toHaveTextContent('Critical: Large sequential scan')
++  expect(screen.getByText(finding.sqlSuggestion)).toBeInTheDocument()
++  expect(fetchMock).toHaveBeenCalledWith(
++    expect.stringContaining('/api/queries/-42/analyze'),
++    expect.objectContaining({ method: 'POST' }),
++  )
++})
++
++test('says so when the plan is healthy', async () => {
++  answer(200, { genericPlan: true, totalCost: 1, totalFindings: 0, findings: [] })
++  render(<PlanWisePanel queryId="1" />)
++  await userEvent.click(screen.getByRole('button'))
++  expect(await screen.findByText(/found no problems/)).toBeInTheDocument()
++})
++
++test('shows why a statement cannot be analyzed, and allows another try', async () => {
++  answer(422, { error: 'PlanWise only analyzes SELECT statements' })
++  render(<PlanWisePanel queryId="1" />)
++  await userEvent.click(screen.getByRole('button'))
++  expect(await screen.findByText('PlanWise only analyzes SELECT statements')).toBeInTheDocument()
++  expect(screen.getByRole('button', { name: 'Analyze with PlanWise' })).toBeEnabled()
++})
+diff --git a/apps/web/src/components/queries/PlanWisePanel.tsx b/apps/web/src/components/queries/PlanWisePanel.tsx
+new file mode 100644
+index 0000000..9e6b0f1
+--- /dev/null
++++ b/apps/web/src/components/queries/PlanWisePanel.tsx
+@@ -0,0 +1,91 @@
++// "Why is this slow?": asks PlanWise (through the pgPulse server) to plan the statement and
++// shows its top findings. Runs only when clicked, and never executes the query.
++import { useEffect, useRef, useState } from 'react'
++import { CircleCheck, Info, LoaderCircle, OctagonAlert, TriangleAlert, WandSparkles, type LucideIcon } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { api, errorMessage } from '@/lib/api'
++import type { FindingSeverity, PlanAnalysis } from '@/lib/types'
++import { cn } from '@/lib/utils'
++
++const SEVERITY: Record<FindingSeverity, { icon: LucideIcon; label: string; className: string }> = {
++  critical: { icon: OctagonAlert, label: 'Critical', className: 'text-critical' },
++  warning: { icon: TriangleAlert, label: 'Warning', className: 'text-warning' },
++  info: { icon: Info, label: 'Info', className: 'text-primary' },
++}
++
++type State =
++  | { status: 'idle' }
++  | { status: 'loading' }
++  | { status: 'success'; data: PlanAnalysis }
++  | { status: 'error'; error: string }
++
++/** Give it key={queryId}, so another query starts with a clean panel. */
++export function PlanWisePanel({ queryId }: { queryId: string }) {
++  const [state, setState] = useState<State>({ status: 'idle' })
++  const request = useRef<AbortController | null>(null)
++  useEffect(() => () => request.current?.abort(), [])
++
++  async function analyze() {
++    const controller = new AbortController()
++    request.current = controller
++    setState({ status: 'loading' })
++    try {
++      setState({ status: 'success', data: await api.analyzeQuery(queryId, controller.signal) })
++    } catch (err) {
++      if (!controller.signal.aborted) setState({ status: 'error', error: errorMessage(err) })
++    }
++  }
++
++  const loading = state.status === 'loading'
++  return (
++    <section aria-label="PlanWise analysis" className="flex flex-col gap-3">
++      <div className="flex items-center justify-between gap-3">
++        <h3 className="text-sm font-semibold">Why is this slow?</h3>
++        <Button variant="outline" size="sm" onClick={analyze} disabled={loading}>
++          {loading ? <LoaderCircle aria-hidden className="animate-spin" /> : <WandSparkles aria-hidden />}
++          {loading ? 'Analyzing…' : 'Analyze with PlanWise'}
++        </Button>
++      </div>
++
++      {/* Always present, so screen readers announce what appears in it. */}
++      <div aria-live="polite" className="flex flex-col gap-2">
++        {state.status === 'error' && <p className="text-sm text-critical">{state.error}</p>}
++        {state.status === 'success' && state.data.findings.length === 0 && (
++          <p className="flex items-center gap-2 text-sm">
++            <CircleCheck aria-hidden className="size-4 text-success" /> PlanWise found no problems in this plan.
++          </p>
++        )}
++        {state.status === 'success' && state.data.findings.length > 0 && (
++          <ul aria-label="PlanWise findings" className="flex flex-col gap-2">
++            {state.data.findings.map((f, i) => {
++              const { icon: Icon, label, className } = SEVERITY[f.severity]
++              return (
++                <li key={`${f.ruleId}-${i}`} className="rounded-lg border border-border bg-card p-3 text-sm">
++                  <p className={cn('flex items-center gap-2 font-medium', className)}>
++                    <Icon aria-hidden className="size-4 shrink-0" />
++                    <span>
++                      {label}: <span className="text-foreground">{f.title}</span>
++                    </span>
++                  </p>
++                  <p className="mt-1 text-xs text-muted-foreground">{f.message}</p>
++                  <p className="mt-2 text-xs">{f.suggestion}</p>
++                  {f.sqlSuggestion && (
++                    <pre className="mt-2 rounded-md bg-muted p-2 font-mono text-xs break-words whitespace-pre-wrap">{f.sqlSuggestion}</pre>
++                  )}
++                </li>
++              )
++            })}
++          </ul>
++        )}
++        {state.status === 'success' && state.data.totalFindings > state.data.findings.length && (
++          <p className="text-xs text-muted-foreground">
++            Showing the {state.data.findings.length} most important of {state.data.totalFindings} findings.
++          </p>
++        )}
++      </div>
++      <p className="text-xs text-muted-foreground">
++        The query is planned, not run, so this is based on the planner&apos;s estimates.
++      </p>
++    </section>
++  )
++}
+diff --git a/apps/web/src/components/queries/QueryDrawer.tsx b/apps/web/src/components/queries/QueryDrawer.tsx
+index 2306374..d99876f 100644
+--- a/apps/web/src/components/queries/QueryDrawer.tsx
++++ b/apps/web/src/components/queries/QueryDrawer.tsx
+@@ -10,6 +10,7 @@ import { formatInteger, formatMs, formatPercent, formatRatio } from '@/lib/forma
+ import { cacheHitStatus } from '@/lib/thresholds'
+ import { cn } from '@/lib/utils'
+ import { FormattedSql } from './FormattedSql'
++import { PlanWisePanel } from './PlanWisePanel'
+ 
+ interface QueryDrawerProps {
+   queryId: string | null
+@@ -82,6 +83,8 @@ export function QueryDrawer({ queryId, onClose, refreshKey, returnFocusTo }: Que
+                 <FormattedSql sql={q.query} />
+               </section>
+ 
++              {q.planwiseEnabled && <PlanWisePanel key={q.queryId} queryId={q.queryId} />}
++
+               <section aria-label="Statistics">
+                 <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                   <Stat label="Calls" value={formatInteger(q.calls)} />
+diff --git a/apps/web/src/hooks/useQueries.ts b/apps/web/src/hooks/useQueries.ts
+index fccb401..5802be7 100644
+--- a/apps/web/src/hooks/useQueries.ts
++++ b/apps/web/src/hooks/useQueries.ts
+@@ -8,7 +8,7 @@
+ // can never overwrite a newer one.
+ import { useEffect, useState } from 'react'
+ import { api, ApiError, errorMessage } from '@/lib/api'
+-import type { QueryList, QuerySort, QueryStats } from '@/lib/types'
++import type { QueryDetail, QueryList, QuerySort } from '@/lib/types'
+ 
+ type AsyncState<T> =
+   | { status: 'loading'; data: T | null; error: null }
+@@ -46,7 +46,7 @@ export function useQueryList(params: {
+   return state
+ }
+ 
+-export type DetailState = AsyncState<QueryStats> | { status: 'not-found'; data: null; error: string }
++export type DetailState = AsyncState<QueryDetail> | { status: 'not-found'; data: null; error: string }
+ 
+ export function useQueryDetail(queryId: string | null, refreshKey = 0): DetailState | null {
+   const [state, setState] = useState<DetailState | null>(null)
+diff --git a/apps/web/src/lib/api.ts b/apps/web/src/lib/api.ts
+index 011381e..6cf616f 100644
+--- a/apps/web/src/lib/api.ts
++++ b/apps/web/src/lib/api.ts
+@@ -14,9 +14,10 @@ import type {
+   HistoryRange,
+   InstanceSettings,
+   MetricsHistory,
++  PlanAnalysis,
++  QueryDetail,
+   QueryList,
+   QuerySort,
+-  QueryStats,
+   Role,
+   TablesReport,
+   User,
+@@ -130,7 +131,10 @@ export const api = {
+   },
+ 
+   query: (queryId: string, signal?: AbortSignal) =>
+-    get<QueryStats>(`/api/queries/${encodeURIComponent(queryId)}`, signal),
++    get<QueryDetail>(`/api/queries/${encodeURIComponent(queryId)}`, signal),
++
++  analyzeQuery: (queryId: string, signal?: AbortSignal) =>
++    request<PlanAnalysis>('POST', `/api/queries/${encodeURIComponent(queryId)}/analyze`, undefined, signal),
+ 
+   activity: (signal?: AbortSignal) => get<Activity>('/api/activity', signal),
+ 
+diff --git a/apps/web/src/lib/types.ts b/apps/web/src/lib/types.ts
+index 823caab..c330092 100644
+--- a/apps/web/src/lib/types.ts
++++ b/apps/web/src/lib/types.ts
+@@ -56,6 +56,27 @@ export interface QueryStats {
+   percentOfTotal: number
+ }
+ 
++/** GET /api/queries/:id */
++export interface QueryDetail extends QueryStats {
++  /** the server has a PlanWise instance to ask "why is this slow?" */
++  planwiseEnabled: boolean
++}
++
++/** POST /api/queries/:id/analyze */
++export interface PlanAnalysis {
++  genericPlan: boolean
++  totalCost: number | null
++  totalFindings: number
++  findings: {
++    ruleId: string
++    severity: FindingSeverity
++    title: string
++    message: string
++    suggestion: string
++    sqlSuggestion: string | null
++  }[]
++}
++
+ export interface QueryList {
+   sort: QuerySort
+   limit: number
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 1299a00..d1a36f1 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -96,7 +96,14 @@ services:
+       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
++      # Optional: "Analyze with PlanWise" in the query drawer (see README)
++      PLANWISE_URL: ${PLANWISE_URL:-}
++      PLANWISE_API_KEY: ${PLANWISE_API_KEY:-}
++      PLANWISE_TIMEOUT_MS: ${PLANWISE_TIMEOUT_MS:-10000}
+       NODE_ENV: production
++    extra_hosts:
++      # Lets the container reach a PlanWise that runs on this computer (also on Linux)
++      - "host.docker.internal:host-gateway"
+     ports:
+       - "${SERVER_PORT:-4000}:4000"
+     healthcheck:

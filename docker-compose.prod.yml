@@ -1,0 +1,73 @@
+# A real server: your own database, HTTPS, mandatory API keys. See docs/DEPLOYMENT.md.
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Only Caddy is reachable from outside (ports 80 and 443). It gets and renews the TLS
+# certificate by itself. ${NAME:?message} stops the start when a value is missing.
+name: planwise-prod
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" } # logs must not fill the disk
+
+services:
+  caddy:
+    <<: *hardening
+    image: caddy:2-alpine
+    cap_add: [NET_BIND_SERVICE] # the one capability needed to listen on ports below 1024
+    tmpfs: [/tmp]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN, e.g. planwise.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+
+  api:
+    <<: *hardening
+    build: .
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    cpus: 1.5
+    environment:
+      ENVIRONMENT: production # refuses to start without keys, or with the demo password
+      LOG_FORMAT: json
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL (a role made with docs/create-reader-role.sql)}
+      API_KEYS: ${API_KEYS:?create one with python -m app.cli create-key}
+      ANONYMOUS_ROLE: ${ANONYMOUS_ROLE:-none}
+      CORS_ORIGINS: https://${DOMAIN}
+      FORWARDED_ALLOW_IPS: "*" # the container has no published port: only Caddy reaches it
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-60}
+      EXECUTE_LIMIT_PER_MINUTE: ${EXECUTE_LIMIT_PER_MINUTE:-20}
+      AI_LIMIT_PER_MINUTE: ${AI_LIMIT_PER_MINUTE:-10}
+      STATEMENT_TIMEOUT_MS: ${STATEMENT_TIMEOUT_MS:-5000}
+      AI_PROVIDER: ${AI_PROVIDER:-none}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-20}
+
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    tmpfs: [/tmp]
+    mem_limit: 128m
+    depends_on:
+      api: { condition: service_healthy } # nginx needs to resolve "api" when it starts
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -90,6 +90,16 @@ export interface Health {
   ai: "none" | "gemini" | "openai_compatible";
 }
 
+export type Permission = "plan:analyze" | "sql:explain" | "sql:execute" | "ai:use" | "metrics:read";
+
+export interface Session {
+  auth_required: boolean; // false: the server runs without API keys
+  authenticated: boolean;
+  name: string;
+  role: "viewer" | "analyst" | "operator" | null;
+  permissions: Permission[];
+}
+
 export interface ExplainRequest {
   sql: string;
   analyze: boolean;

@@ -60,6 +60,12 @@ def seq_scan_large(node: PlanNode, ctx: RuleContext) -> list[Finding]:
             "The statement below is a suggestion parsed from the filter (best effort): "
             "check it before running it. CONCURRENTLY builds it without blocking writes."
         )
+    elif "~~" in node.filter:  # how EXPLAIN prints LIKE (~~) and ILIKE (~~*)
+        suggestion = (
+            "The filter is a LIKE/ILIKE text search, which a normal index cannot serve when the "
+            "pattern starts with a wildcard. A trigram index can: CREATE EXTENSION pg_trgm, then "
+            "a GIN index on the column with gin_trgm_ops."
+        )
     else:
         suggestion = (
             "Add an index that matches this filter. If the filter uses a function "

@@ -1,4 +1,5 @@
-import type { ExplainRequest, Health, PlanAnalysis } from "./types";
+import { getApiKey } from "./session";
+import type { ExplainRequest, Health, PlanAnalysis, Session } from "./types";
 
 // Same origin by default: Vite's dev proxy (and nginx in Docker) forward /api to FastAPI.
 // VITE_API_URL can point the UI at another server (that server must allow CORS).
@@ -16,11 +17,16 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const key = getApiKey();
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        ...init?.headers,
+      },
     });
   } catch {
     throw new ApiError("Cannot reach the PlanWise API. Is the server running?", 0, "network");
@@ -58,6 +64,7 @@ function errorCode(body: unknown): string | undefined {
 
 export const api = {
   health: () => request<Health>("/health"),
+  session: () => request<Session>("/api/v1/session"),
   explain: (body: ExplainRequest) =>
     request<PlanAnalysis>("/api/v1/explain", { method: "POST", body: JSON.stringify(body) }),
   analyzePlan: (plan: unknown, ai: boolean) =>

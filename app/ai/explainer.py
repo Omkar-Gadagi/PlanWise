@@ -31,6 +31,7 @@ import httpx
 
 from app.config import Settings
 from app.models.plan import PlanAnalysis, PlanNode
+from app.observability import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -154,14 +155,17 @@ class AIExplainer:
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)  # mark as recently used
+                metrics.AI_CALLS.labels("cached").inc()
                 return AIResult(self._cache[key])
 
         try:
             summary = self._call_with_retry(prompt)
         except AIError as exc:
             logger.warning("AI explanation failed: %s", exc)
+            metrics.AI_CALLS.labels("failed").inc()
             return AIResult(None, f"AI explanation unavailable: {exc}")
 
+        metrics.AI_CALLS.labels("ok").inc()
         with self._lock:
             self._cache[key] = summary
             if len(self._cache) > CACHE_SIZE:
@@ -216,7 +220,7 @@ class AIExplainer:
         if s.ai_provider == "gemini":
             url = GEMINI_URL.format(model=s.ai_model)
             headers = {"x-goog-api-key": api_key}  # key in a header, never in the URL
-            body = {
+            body: dict[str, Any] = {
                 "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.2, "maxOutputTokens": 2048},

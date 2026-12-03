@@ -25,12 +25,17 @@ PLAN = [{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Plans": [
 
 
 class FakeDbError(Exception):
-    """Looks like a psycopg error: it has a sqlstate and diag.message_primary."""
+    """Looks like a psycopg error: it has a sqlstate and a diag object.
 
-    def __init__(self, sqlstate, message="boom"):
+    position: where in the SQL TEXT the problem is. Postgres sets it for mistakes in the
+    query itself, and not for errors raised by row values while running.
+    """
+
+    def __init__(self, sqlstate, message="boom", position="15"):
         super().__init__(message)
         self.sqlstate = sqlstate
-        self.diag = type("Diag", (), {"message_primary": message})()
+        diag = {"message_primary": message, "statement_position": position}
+        self.diag = type("Diag", (), diag)()
 
 
 class FakeCursor:
@@ -44,10 +49,33 @@ class FakeCursor:
         return self._all
 
 
+class FakePgConn:
+    """The low-level connection: only prepare(), which parses without running."""
+
+    def __init__(self, log, parse_error=None):
+        self.log = log
+        self.parse_error = parse_error  # (sqlstate, message)
+
+    def prepare(self, name, sql):
+        self.log.append(("PARSE " + sql.decode(), None))
+        fields = {}
+        if self.parse_error:
+            fields = {b"C"[0]: self.parse_error[0], b"M"[0]: self.parse_error[1]}
+        return type(
+            "Result",
+            (),
+            {
+                "error_message": b"error" if fields else b"",
+                "error_field": staticmethod(fields.get),
+            },
+        )()
+
+
 class FakeConnection:
-    def __init__(self, fail_with=None):
+    def __init__(self, fail_with=None, parse_error=None):
         self.statements = []
         self.fail_with = fail_with
+        self.pgconn = FakePgConn(self.statements, parse_error)
 
     def execute(self, sql, params=None):
         self.statements.append((" ".join(sql.split()), params))
@@ -82,6 +110,8 @@ def test_runs_inside_a_read_only_transaction_and_always_rolls_back():
         "SELECT * FROM orders", analyze=True, settings={"work_mem": "1MB"}
     )
 
+    # Postgres parses the text first (see test_two_commands_...), before the transaction.
+    assert conn.statements.pop(0)[0].startswith("PARSE EXPLAIN")
     sqls = [sql for sql, _ in conn.statements]
     assert sqls[0] == "BEGIN READ ONLY"
     assert conn.statements[1] == (
@@ -162,6 +192,42 @@ def test_connection_errors_never_echo_connection_details():
 
     assert "db.internal" not in error.message
     assert "admin" not in error.message
+
+
+def test_two_commands_never_reach_the_transaction():
+    # Layer 2 on its own: even if the validator let this through, Postgres' Parse step
+    # refuses it and nothing is executed, not even BEGIN.
+    refusal = (b"42601", b"cannot insert multiple commands into a prepared statement")
+    conn = FakeConnection(parse_error=refusal)
+
+    with pytest.raises(QueryError) as excinfo:
+        make_executor(conn).explain("SELECT 1; COMMIT; DELETE FROM orders")
+
+    assert excinfo.value.code == "sql_syntax_error"
+    assert [sql.split()[0] for sql, _ in conn.statements] == ["PARSE"]
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "leaky_message"),
+    [
+        ("22P02", 'invalid input syntax for type integer: "customer1@example.com"'),
+        ("3F000", 'schema "customer1@example" does not exist'),  # email::regclass
+        ("42P01", 'relation "secret value" does not exist'),  # text::regclass at run time
+        ("P0001", "customer1@example.com is not allowed"),  # RAISE in a function
+    ],
+)
+def test_errors_raised_by_row_values_never_show_the_value(sqlstate, leaky_message):
+    # SELECT email::int FROM customers used to return a real e-mail address in the error.
+    error = map_db_error(FakeDbError(sqlstate, leaky_message, position=None))
+
+    assert (error.status_code, error.code) == (400, "data_error")
+    assert "customer1" not in error.message
+    assert "secret" not in error.message
+    assert sqlstate in error.message  # still useful for looking up the problem
+
+
+def test_resource_errors_are_not_reported_as_an_unreachable_database():
+    assert map_db_error(FakeDbError("53200", "out of memory")).code == "resource_limit"
 
 
 def test_query_errors_keep_the_useful_postgres_message():

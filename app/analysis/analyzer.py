@@ -10,6 +10,7 @@ from typing import Any
 
 from app.models.findings import Finding, Severity
 from app.models.plan import FindingCounts, PlanAnalysis, PlanNode, PlanSummary
+from app.observability import metrics
 from app.parsing.plan_parser import ParsedPlan, parse_explain
 from app.rules import Rule, RuleContext, all_rules
 from app.rules.thresholds import DEFAULT_THRESHOLDS, Thresholds
@@ -37,6 +38,8 @@ def analyze(
         table_rows=table_rows or {},
     )
     findings = run_rules(ctx, all_rules() if rules is None else rules)
+    for finding in findings:
+        metrics.FINDINGS.labels(finding.rule_id).inc()
     return PlanAnalysis(
         summary=build_summary(parsed, findings, generic_plan=generic_plan),
         tree=parsed.root,

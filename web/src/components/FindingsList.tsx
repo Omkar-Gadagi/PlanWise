@@ -65,7 +65,7 @@ export function FindingsList({ findings, nodes, selectedId, onShowNode }: Props)
                 <CopyButton text={f.sql_suggestion} />
               </div>
             )}
-            <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
+            <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
               <span className="font-mono">{f.rule_id}</span>
               {f.docs_url && (
                 <a

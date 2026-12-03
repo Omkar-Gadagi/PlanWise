@@ -15,7 +15,7 @@ every rule module so the registry is complete before the analyzer runs.
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from app.models.findings import Finding, Severity
 from app.models.plan import PlanNode
@@ -39,7 +39,7 @@ class RuleContext:
     parents: Mapping[int, PlanNode] = field(default_factory=dict)
 
     @classmethod
-    def for_plan(cls, root: PlanNode, **kwargs) -> "RuleContext":
+    def for_plan(cls, root: PlanNode, **kwargs: Any) -> "RuleContext":
         parents = {child.id: node for node in root.walk() for child in node.children}
         return cls(root=root, parents=parents, **kwargs)
 

@@ -27,3 +27,6 @@ Thumbs.db
 
 # Local Claude Code / editor launch config
 .claude/
+
+# Personal notes (interview preparation)
+*.local.md

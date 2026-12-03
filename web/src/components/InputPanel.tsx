@@ -1,11 +1,13 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { EXAMPLES, settingsToText, textToSettings, type Example } from "../examples";
-import type { ExplainRequest, Health } from "../types";
+import type { ExplainRequest, Health, Permission } from "../types";
 
 export type Mode = "sql" | "plan";
 
 interface Props {
   health: Health | null;
+  /** What the signed-in user may do. Only hides controls: the server enforces it. */
+  permissions: Permission[];
   loading: boolean;
   onExplain: (request: ExplainRequest) => void;
   onAnalyzePlan: (planText: string, ai: boolean) => void;
@@ -16,7 +18,7 @@ const TABS: { id: Mode; label: string }[] = [
   { id: "plan", label: "Paste plan JSON" },
 ];
 
-export function InputPanel({ health, loading, onExplain, onAnalyzePlan }: Props) {
+export function InputPanel({ health, permissions, loading, onExplain, onAnalyzePlan }: Props) {
   const [mode, setMode] = useState<Mode>("plan");
   const [sql, setSql] = useState("");
   const [analyze, setAnalyze] = useState(false);
@@ -28,15 +30,19 @@ export function InputPanel({ health, loading, onExplain, onAnalyzePlan }: Props)
   const tabRefs = useRef<Record<Mode, HTMLButtonElement | null>>({ sql: null, plan: null });
   const ids = useId();
 
-  const dbReady = health?.database === "connected";
-  const aiAvailable = !!health && health.ai !== "none";
+  const mayExplain = permissions.includes("sql:explain");
+  const mayExecute = permissions.includes("sql:execute");
+  const dbReady = health?.database === "connected" && mayExplain;
+  const aiEnabled = !!health && health.ai !== "none";
+  const aiAvailable = aiEnabled && permissions.includes("ai:use");
+  const willExecute = analyze && mayExecute;
   const hasPlaceholders = /\$\d+/.test(sql);
   const canSubmit = !loading && (mode === "sql" ? dbReady && sql.trim() !== "" : planText.trim() !== "");
 
   function submit() {
     if (!canSubmit) return;
     if (mode === "sql") {
-      onExplain({ sql, analyze, buffers, ai: ai && aiAvailable, settings: textToSettings(settingsText) });
+      onExplain({ sql, analyze: willExecute, buffers, ai: ai && aiAvailable, settings: textToSettings(settingsText) });
     } else {
       onAnalyzePlan(planText, ai && aiAvailable);
     }
@@ -143,7 +149,9 @@ export function InputPanel({ health, loading, onExplain, onAnalyzePlan }: Props)
           <>
             {!dbReady && (
               <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">
-                {health?.database === "not_configured"
+                {health?.database === "connected"
+                  ? "Your API key is not allowed to run SQL: that needs the analyst role. You can still paste a plan JSON."
+                  : health?.database === "not_configured"
                   ? "No database is configured on this server, so SQL cannot be run. Use “Paste plan JSON” instead."
                   : "The database is not reachable right now. You can still paste a plan JSON."}
               </p>
@@ -172,15 +180,20 @@ export function InputPanel({ health, loading, onExplain, onAnalyzePlan }: Props)
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Toggle
-                  checked={analyze}
+                  checked={willExecute}
                   onChange={setAnalyze}
+                  disabled={!mayExecute}
                   label="Run the query (EXPLAIN ANALYZE)"
-                  hint="Executes it for real row counts and timings: read-only, rolled back, time-limited."
+                  hint={
+                    mayExecute
+                      ? "Executes it for real row counts and timings: read-only, rolled back, time-limited."
+                      : "Needs the operator role. Without it, PlanWise uses the planner's estimates."
+                  }
                 />
                 <Toggle
                   checked={buffers}
                   onChange={setBuffers}
-                  disabled={!analyze}
+                  disabled={!willExecute}
                   label="Include I/O counters (BUFFERS)"
                 />
               </div>
@@ -230,7 +243,9 @@ export function InputPanel({ health, loading, onExplain, onAnalyzePlan }: Props)
           {aiAvailable ? (
             <Toggle checked={ai} onChange={setAi} label="Explain in plain English (AI)" />
           ) : (
-            <span className="text-xs text-slate-500">AI explanations are off on this server.</span>
+            <span className="text-xs text-slate-500">
+              {aiEnabled ? "AI explanations need the analyst role." : "AI explanations are off on this server."}
+            </span>
           )}
           <button
             type="submit"
@@ -239,7 +254,7 @@ export function InputPanel({ health, loading, onExplain, onAnalyzePlan }: Props)
             className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-300"
           >
             {loading ? "Analyzing…" : mode === "sql" ? "Explain query" : "Analyze plan"}
-            <kbd className="hidden rounded bg-white/20 px-1.5 font-sans text-[10px] sm:inline">Ctrl ↵</kbd>
+            <kbd className="hidden rounded bg-teal-900 px-1.5 font-sans text-[10px] sm:inline">Ctrl ↵</kbd>
           </button>
         </div>
       </form>

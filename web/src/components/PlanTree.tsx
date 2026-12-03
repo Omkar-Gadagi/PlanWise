@@ -125,7 +125,7 @@ function NodeRow(props: {
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="font-mono text-xs text-slate-400">#{node.id}</span>
+          <span className="font-mono text-xs text-slate-500">#{node.id}</span>
           <span className="font-semibold text-slate-900">{nodeTitle(node)}</span>
           {target && <span className="truncate text-sm text-slate-600">{target}</span>}
           {SEVERITIES.filter((s) => counts.has(s)).map((s) => (
@@ -166,7 +166,7 @@ function SelfTime({ node }: { node: PlanNode }) {
   return (
     <div className="w-28 shrink-0 pt-0.5 text-right sm:w-36">
       <div className="text-xs tabular-nums text-slate-700">
-        {fmtMs(node.self_time_ms)} <span className="text-slate-400">({pct.toFixed(1)}%)</span>
+        {fmtMs(node.self_time_ms)} <span className="text-slate-500">({pct.toFixed(1)}%)</span>
       </div>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
         <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(pct, 100)}%` }} />

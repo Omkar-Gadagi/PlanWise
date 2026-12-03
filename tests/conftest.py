@@ -25,7 +25,7 @@ def make_client() -> Iterator[Callable[..., TestClient]]:
 
     def _make(**overrides) -> TestClient:
         settings = Settings(_env_file=None, **overrides)
-        app = create_app()
+        app = create_app(settings)
         app.dependency_overrides[get_settings] = lambda: settings
         apps.append(app)
         return TestClient(app)

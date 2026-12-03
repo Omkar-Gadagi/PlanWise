@@ -20,6 +20,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.errors import PlanParseError
 from app.models.plan import PlanNode
 
@@ -27,6 +29,7 @@ from app.models.plan import PlanNode
 # The limits stop a malicious or broken input from exhausting memory or recursion.
 MAX_DEPTH = 100
 MAX_NODES = 5000
+MAX_NUMBER = 1e18
 
 _REQUIRED_NUMBERS = {
     "Startup Cost": "startup_cost",
@@ -126,6 +129,8 @@ def _unwrap(raw: Any) -> dict[str, Any]:
             raise PlanParseError(
                 f"plan is not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})"
             ) from None
+        except (RecursionError, ValueError):  # absurd nesting, or a number with 5000 digits
+            raise PlanParseError("plan is not valid JSON") from None
 
     if isinstance(raw, list):
         if len(raw) != 1:
@@ -206,13 +211,19 @@ def _build_node(raw: Any, *, path: str, depth: int, ids: Iterator[int]) -> PlanN
         for i, child in enumerate(children_raw)
     ]
 
-    return PlanNode(**fields)
+    try:
+        return PlanNode(**fields)
+    except ValidationError as exc:
+        raise PlanParseError(f"{path}: {exc.errors()[0]['msg']}") from None
 
 
 def _number(value: Any, key: str, path: str) -> int | float:
     # bool is a subclass of int in Python, so exclude it explicitly.
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise PlanParseError(f"{path}: '{key}' must be a number")
+    # Python's JSON parser accepts NaN, Infinity and huge integers; arithmetic does not.
+    if not -MAX_NUMBER <= value <= MAX_NUMBER:
+        raise PlanParseError(f"{path}: '{key}' is out of range")
     return value
 
 

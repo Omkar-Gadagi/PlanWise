@@ -6,11 +6,16 @@ Every EXPLAIN, with or without ANALYZE, runs as:
     SELECT set_config('statement_timeout', '<cfg>ms', true),   -- = SET LOCAL
            set_config('lock_timeout', '1s', true);
     SELECT set_config(<name>, <value>, true) ...                -- optional allowlisted settings
-    EXPLAIN (FORMAT JSON, ...) <query>;
+    EXPLAIN (FORMAT JSON, ...) <query>;                         -- sent as ONE command, see below
     SELECT relname, reltuples FROM pg_class ...                 -- table sizes for the rules
     ROLLBACK;
 
 - READ ONLY: Postgres itself refuses any write, even if the validator missed one.
+- One command only, enforced by POSTGRES: psycopg's default protocol accepts several
+  statements in one string, so "...; COMMIT; DELETE ..." could leave the READ ONLY
+  transaction. Before running, the text goes through the extended protocol's Parse step,
+  which refuses more than one command. The validator already checks this; layer 2 must
+  hold even if the validator has a bug.
 - ROLLBACK always (in `finally`): nothing the query did can persist.
 - set_config(..., true) is the function form of SET LOCAL. Values travel as bound
   PARAMETERS, never pasted into SQL text, and vanish at ROLLBACK.
@@ -93,6 +98,12 @@ class Executor:
                     max_size=POOL_MAX_SIZE,
                     timeout=POOL_WAIT_SECONDS,
                     open=False,
+                    # Test a connection before handing it out (one tiny round trip). Without
+                    # this, the first requests after a database restart get a dead one.
+                    check=ConnectionPool.check_connection,
+                    # While the database is down, retries get rarer and rarer. Give up after
+                    # 10 s instead; the next request then starts trying again at once.
+                    reconnect_timeout=10,
                     # autocommit: psycopg sends no implicit BEGIN; we control the
                     # transaction ourselves. prepare_threshold=None: never server-prepare
                     # (each EXPLAIN text is unique anyway).
@@ -123,6 +134,8 @@ class Executor:
         pool = self._get_pool()
         try:
             with pool.connection() as conn:
+                # Before BEGIN: a failed Parse inside a transaction would abort it.
+                _ensure_single_command(conn, explain_sql)
                 conn.execute("BEGIN READ ONLY")
                 try:
                     conn.execute(
@@ -158,6 +171,23 @@ class Executor:
         return {name: float(count) for name, count in rows if count is not None and count >= 0}
 
 
+def _ensure_single_command(conn: Any, sql: str) -> None:
+    """Let Postgres itself parse the text (nothing runs) and refuse several commands.
+
+    Why not simply run the EXPLAIN over that protocol? It would require a value for every
+    $n placeholder. Binding NULLs makes the planner fold "customer_id = NULL" into "never
+    true", which is no longer the generic plan the user asked for.
+
+    Only SQLSTATE 42601 (syntax error, which includes "cannot insert multiple commands")
+    matters here. Any other problem is reported by the real EXPLAIN right after.
+    """
+    result = conn.pgconn.prepare(b"", sql.encode("utf-8"))
+    sqlstate = result.error_field(b"C"[0]) if result.error_message else None
+    if sqlstate == b"42601":
+        message = (result.error_field(b"M"[0]) or b"syntax error").decode("utf-8", "replace")
+        raise QueryError(message[:300], code="sql_syntax_error")
+
+
 def _relation_names(plan: Any) -> set[str]:
     names: set[str] = set()
     stack = [plan]
@@ -174,8 +204,24 @@ def _relation_names(plan: Any) -> set[str]:
 
 # ----------------------------------------------------------------------------- errors
 # Mapped by SQLSTATE code (a stable 5-character code), so no psycopg import is needed here.
-# Postgres' message about the QUERY is safe to return ("relation "x" does not exist"). For
-# connection problems we return a generic message: those can include host and user names.
+#
+# Which Postgres messages may reach the client?
+# - About the QUERY TEXT, e.g. column "nope" does not exist: yes. Postgres attaches a
+#   position in the text to these.
+# - Raised by ROW VALUES while running, e.g. SELECT email::int gives
+#   'invalid input syntax for type integer: "someone@example.com"': NO. That would let
+#   anyone read table data one error at a time. These carry no position, so we replace the
+#   message with a fixed text.
+# - Connection problems: no. They can include host and user names.
+
+_DATA_ERRORS = {
+    "21000": "a subquery used as a single value returned more than one row",
+    "22012": "division by zero",
+    "22003": "a number is out of range for its type",
+    "22P02": "a value could not be converted to the requested type",
+    "22007": "a value is not a valid date or time",
+    "22008": "a date or time value is out of range",
+}
 
 
 def map_db_error(exc: Exception) -> AppError:
@@ -192,9 +238,20 @@ def map_db_error(exc: Exception) -> AppError:
         )
     if sqlstate == "42501":  # insufficient_privilege
         return PermissionDeniedError(f"permission denied: {message}")
-    if sqlstate.startswith(("42", "22", "0A", "21")):
-        # 42 syntax/undefined object, 22 bad data, 0A not supported, 21 cardinality
+    if sqlstate.startswith(("42", "22", "0A", "21", "3F", "P0", "23", "2F", "38", "39")):
+        # 42 syntax/undefined object, 22 bad data, 0A not supported, 21 cardinality,
+        # 3F schema, P0/2F/38/39 raised inside functions, 23 constraints
+        if _position(exc) is None and sqlstate != "42601":
+            reason = _DATA_ERRORS.get(sqlstate, "Postgres raised an error while processing data")
+            return QueryError(
+                f"{reason} (SQLSTATE {sqlstate}; details are hidden because they can "
+                "contain table data)",
+                code="data_error",
+            )
         return QueryError(message, code=_query_error_code(sqlstate))
+    if sqlstate.startswith("53") or sqlstate.startswith("54"):
+        # 53 out of memory / disk / connections, 54 program limit exceeded
+        return QueryError("the query needs more resources than allowed", code="resource_limit")
 
     # Everything else (connection refused, pool timeout, server shutdown...): generic.
     logger.warning("Database error %s (sqlstate=%s)", type(exc).__name__, sqlstate or "-")
@@ -203,6 +260,10 @@ def map_db_error(exc: Exception) -> AppError:
 
 def _query_error_code(sqlstate: str) -> str:
     return "sql_syntax_error" if sqlstate == "42601" else "query_error"
+
+
+def _position(exc: Exception) -> str | None:
+    return getattr(getattr(exc, "diag", None), "statement_position", None)
 
 
 def _primary_message(exc: Exception) -> str:

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.db.executor import Executor
-from app.errors import SqlRejectedError
+from app.errors import QueryError, SqlRejectedError
 
 pytestmark = pytest.mark.integration
 
@@ -83,6 +83,48 @@ def test_read_only_transaction_blocks_writes_even_without_the_validator(database
         executor.close()
 
 
+def test_second_command_cannot_leave_the_read_only_transaction(database_url):
+    # Layer 2 on its own: skip the validator and try to end the transaction.
+    executor = Executor(database_url, statement_timeout_ms=5000)
+    try:
+        with pytest.raises(QueryError) as excinfo:
+            executor.explain("SELECT 1; COMMIT; SELECT 2")
+        assert "multiple commands" in excinfo.value.message
+    finally:
+        executor.close()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT email::int FROM customers",
+        "SELECT email::regclass FROM customers",
+        "SELECT (email || ' 2024')::timestamp FROM customers",
+    ],
+)
+def test_error_messages_never_contain_table_data(db_client, sql):
+    response = db_client.post(URL, json={"sql": sql, "analyze": True})
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "data_error"
+    assert "customer" not in response.text
+
+
+def test_mistakes_in_the_query_text_keep_the_helpful_message(db_client):
+    response = db_client.post(URL, json={"sql": "SELECT * FROM orders WHERE id = 'abc'"})
+
+    assert response.json()["detail"] == 'invalid input syntax for type bigint: "abc"'
+
+
+def test_generic_plan_keeps_the_filter(db_client):
+    # Guards against binding NULLs to $1: that folds the filter to "never true".
+    sql = "SELECT * FROM orders WHERE customer_id = $1 AND amount > $2 LIMIT $3"
+    body = db_client.post(URL, json={"sql": sql}).json()
+
+    assert "Seq Scan" in str(body["tree"])
+    assert "$1" in str(body["tree"])
+
+
 def test_reader_role_cannot_write_even_outside_planwise(database_url):
     # Layer 3 on its own: a plain connection as planwise_reader, no PlanWise code at all.
     import psycopg
@@ -122,6 +164,27 @@ def test_wrong_password_returns_503_without_leaking_it(make_client, database_url
     assert response.status_code == 503
     assert "WrongSecret123" not in response.text
     assert "planwise_reader" not in response.text
+
+
+def test_recovers_when_the_database_drops_the_connections(database_url):
+    # What a database restart does to a pool: the idle connection in it is dead.
+    import psycopg
+
+    executor = Executor(database_url, statement_timeout_ms=5000)
+    try:
+        executor.explain("SELECT 1")
+        with executor._pool.connection() as conn:
+            pid = conn.info.backend_pid
+        with psycopg.connect(database_url, autocommit=True) as other:
+            # A role may end its own sessions. Waits up to 2 s until it is gone.
+            other.execute("SELECT pg_terminate_backend(%s, 2000)", (pid,))
+
+        # The pool may hold a second, healthy connection and takes turns, so one request
+        # could miss the dead one. Several in a row cannot.
+        for _ in range(5):
+            assert executor.explain("SELECT 1").plan
+    finally:
+        executor.close()
 
 
 def test_settings_apply_only_to_that_query(db_client):

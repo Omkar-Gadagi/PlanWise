@@ -18,6 +18,6 @@ docker run --rm `
     -e PLANWISE_TEST_DATABASE_URL=postgresql://planwise_reader:planwise_reader_pw@db:5432/shop `
     -v "${repo}:/src:ro" `
     python:3.12-slim `
-    sh -c "mkdir /work && tar -C /src --exclude=.venv --exclude=.git --exclude=node_modules -cf - . | tar -C /work -xf - && cd /work && pip install -q --root-user-action=ignore -e '.[dev]' && pytest -m integration -v $pytestArgs"
+    sh -c "mkdir /work && tar -C /src --exclude=.venv --exclude=.git --exclude=node_modules -cf - . | tar -C /work -xf - && cd /work && pip install -q --root-user-action=ignore -e '.[dev]' && python -m pytest -m integration -v $pytestArgs"
 
 exit $LASTEXITCODE

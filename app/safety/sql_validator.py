@@ -117,6 +117,12 @@ def validate_sql(sql: str) -> ValidatedSql:
     try:
         statements = [s for s in sqlglot.parse(text, read="postgres") if s is not None]
         tokens = sqlglot.tokenize(text, read="postgres")
+    except RecursionError:
+        # Thousands of nested parentheses: sqlglot is a recursive parser.
+        raise SqlRejectedError(
+            "the SQL is nested too deeply to be checked, so PlanWise will not run it",
+            code="unparseable_sql",
+        ) from None
     except (ParseError, TokenError) as exc:
         raise SqlRejectedError(
             "PlanWise could not parse this SQL, so it will not run it. "
@@ -154,7 +160,7 @@ def validate_sql(sql: str) -> ValidatedSql:
     return ValidatedSql(sql=text.rstrip("; \t\r\n"), placeholders=_max_placeholder(tree))
 
 
-def _called_functions(tree: exp.Expression, tokens: list) -> set[str]:
+def _called_functions(tree: exp.Expr, tokens: list) -> set[str]:
     """Function names from the tree AND from the raw tokens.
 
     The tree alone is not enough: sqlglot renames functions it knows (generate_series
@@ -172,7 +178,7 @@ def _called_functions(tree: exp.Expression, tokens: list) -> set[str]:
     return names
 
 
-def _max_placeholder(tree: exp.Expression) -> int:
+def _max_placeholder(tree: exp.Expr) -> int:
     numbers = [
         int(p.name)
         for p in tree.find_all(exp.Parameter)
@@ -181,7 +187,7 @@ def _max_placeholder(tree: exp.Expression) -> int:
     return max(numbers, default=0)
 
 
-def _forbidden_message(node: exp.Expression) -> str:
+def _forbidden_message(node: exp.Expr) -> str:
     if isinstance(node, exp.Lock):
         return "SELECT ... FOR UPDATE / FOR SHARE takes row locks and is not allowed"
     if isinstance(node, exp.Into):
@@ -190,7 +196,7 @@ def _forbidden_message(node: exp.Expression) -> str:
     return f"the query contains {name}, which is not read-only (data-modifying CTEs included)"
 
 
-def _statement_name(node: exp.Expression) -> str:
+def _statement_name(node: exp.Expr) -> str:
     if isinstance(node, exp.Command):
         return str(node.this).upper()  # DO, CALL, EXPLAIN, VACUUM...
     return re.sub(r"(?<!^)(?=[A-Z])", " ", type(node).__name__).upper()

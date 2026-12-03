@@ -67,7 +67,7 @@ export function NodeDetails({ node }: { node: PlanNode }) {
   return (
     <section aria-label={`Details of node ${node.id}`} className="border-t border-slate-200 p-4">
       <h3 className="mb-3 text-sm font-semibold">
-        <span className="font-mono text-slate-400">#{node.id}</span> {nodeTitle(node)}{" "}
+        <span className="font-mono text-slate-500">#{node.id}</span> {nodeTitle(node)}{" "}
         <span className="font-normal text-slate-600">{nodeTarget(node)}</span>
       </h3>
       <div className="grid gap-4 sm:grid-cols-2">

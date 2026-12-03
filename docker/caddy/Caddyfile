@@ -1,0 +1,13 @@
+{$DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Straight to the API, not through nginx: Caddy sets X-Forwarded-For to the real client
+	# address (and ignores one sent by the client), which the rate limiter relies on.
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:8080
+	}
+}

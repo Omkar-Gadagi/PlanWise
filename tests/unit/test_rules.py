@@ -163,6 +163,13 @@ class TestSeqScanLarge:
         assert finding.sql_suggestion is None
         assert "expression index" in finding.suggestion
 
+    def test_text_search_gets_trigram_advice(self):
+        node = seq_scan(1, 200_000, filter_="(note ~~* '%refund%'::text)")
+        [finding] = run("SEQ_SCAN_LARGE", explain_output(node))
+
+        assert finding.sql_suggestion is None
+        assert "pg_trgm" in finding.suggestion
+
     def test_plan_only_needs_the_table_size(self):
         plan = load_plan("generic_plan_placeholder")
         assert run("SEQ_SCAN_LARGE", plan) == []  # pasted plan: table size unknown
