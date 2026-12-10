@@ -22,9 +22,9 @@ SELECT setseed(0.42);
 -- -----------------------------------------------------------------------------
 CREATE ROLE planwise_reader LOGIN PASSWORD 'planwise_reader_pw' CONNECTION LIMIT 20;
 
--- pg_read_all_data (Postgres 14+) = SELECT on every table/view/sequence.
--- EXPLAIN needs it: Postgres checks SELECT permission even when only planning.
-GRANT pg_read_all_data TO planwise_reader;
+-- EXPLAIN needs SELECT permission even when it only plans. The grant on the demo tables
+-- is at the END of this file, after they exist. Deliberately NOT pg_read_all_data: that
+-- role also reads pg_authid, the system table with every role's password hash.
 
 -- Every transaction this role opens is read-only unless it explicitly asks
 -- otherwise, and PlanWise never asks otherwise.
@@ -204,3 +204,11 @@ VACUUM ANALYZE products;
 VACUUM ANALYZE orders;
 VACUUM ANALYZE campaigns;
 VACUUM ANALYZE wide_notes;
+
+-- -----------------------------------------------------------------------------
+-- 9. Read access for PlanWise: the demo tables only, not the system tables.
+--    Tables created later in public are included automatically.
+-- -----------------------------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO planwise_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO planwise_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO planwise_reader;

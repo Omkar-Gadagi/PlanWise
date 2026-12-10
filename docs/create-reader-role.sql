@@ -9,12 +9,16 @@
 
 CREATE ROLE planwise_reader LOGIN PASSWORD :reader_password CONNECTION LIMIT 10;
 
--- EXPLAIN checks SELECT permission even when it only plans.
--- pg_read_all_data covers every schema and table, present and future. To let PlanWise see
--- less, delete this line and grant SELECT on chosen schemas instead, for example:
---   GRANT USAGE ON SCHEMA sales TO planwise_reader;
---   GRANT SELECT ON ALL TABLES IN SCHEMA sales TO planwise_reader;
-GRANT pg_read_all_data TO planwise_reader;
+-- EXPLAIN checks SELECT permission even when it only plans, so PlanWise needs SELECT on the
+-- tables you want to analyze. Do NOT use pg_read_all_data instead: it also reads pg_authid,
+-- the system table with every role's password hash.
+-- Below: the public schema. Repeat the three lines for every other schema, e.g. sales.
+-- ALTER DEFAULT PRIVILEGES covers tables that the role running this script creates later;
+-- tables created by another role need a new GRANT SELECT (or ALTER DEFAULT PRIVILEGES
+-- FOR ROLE that_role ...).
+GRANT USAGE ON SCHEMA public TO planwise_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO planwise_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO planwise_reader;
 
 -- Safety nets inside the database, independent of PlanWise's own code.
 ALTER ROLE planwise_reader SET default_transaction_read_only = on;

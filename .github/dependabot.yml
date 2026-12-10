@@ -1,17 +1,25 @@
 # Weekly pull requests with dependency updates; CI decides whether they are safe.
+# cooldown: a release must be 7 days old before it is proposed. Hijacked packages are
+# usually found and pulled within days, so this keeps them out of our pull requests.
+# GitHub Actions are pinned to commit SHAs (a tag can be moved; a SHA cannot);
+# Dependabot updates the SHA and the version comment together.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups: { python: { patterns: ["*"] } }
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     groups: { web: { patterns: ["*"] } }
   - package-ecosystem: docker
     directories: ["/", "/web"]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

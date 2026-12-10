@@ -136,6 +136,25 @@ def test_reader_role_cannot_write_even_outside_planwise(database_url):
     assert timeout == "10s"  # role-level safety net
 
 
+@pytest.mark.parametrize("table", ["pg_authid", "pg_shadow", "pg_statistic"])
+def test_reader_role_cannot_read_password_hashes_or_raw_statistics(database_url, table):
+    # pg_read_all_data would allow this; the role gets SELECT on the app's tables only.
+    import psycopg
+
+    with (
+        psycopg.connect(database_url, autocommit=True) as conn,
+        pytest.raises(psycopg.errors.InsufficientPrivilege),
+    ):
+        conn.execute(f"SELECT 1 FROM {table} LIMIT 1")
+
+
+def test_secret_system_tables_return_403_through_the_api(db_client):
+    response = db_client.post(URL, json={"sql": "SELECT * FROM pg_authid", "analyze": True})
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "permission_denied"
+
+
 def test_timeout_returns_408(make_client, database_url):
     client = make_client(database_url=database_url, statement_timeout_ms=500)
 
