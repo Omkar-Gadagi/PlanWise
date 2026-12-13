@@ -9,6 +9,11 @@
 
 CREATE ROLE planwise_reader LOGIN PASSWORD :reader_password CONNECTION LIMIT 10;
 
+-- The right to connect to THIS database. Often everyone has it already, but hardened
+-- servers (pgPulse's demo among them) revoke it from PUBLIC, and then the login fails with
+-- "permission denied for database".
+SELECT format('GRANT CONNECT ON DATABASE %I TO planwise_reader', current_database()) \gexec
+
 -- EXPLAIN checks SELECT permission even when it only plans, so PlanWise needs SELECT on the
 -- tables you want to analyze. Do NOT use pg_read_all_data instead: it also reads pg_authid,
 -- the system table with every role's password hash.
