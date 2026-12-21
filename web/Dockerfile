@@ -2,7 +2,7 @@
 # compiles in docs/example-queries.sql and tests/fixtures/plans/*.json.
 
 # ---- Stage 1: build the static files with Node ----
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /repo/web
 
 COPY web/package.json web/package-lock.json ./
